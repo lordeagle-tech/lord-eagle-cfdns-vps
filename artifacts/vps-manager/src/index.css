@@ -378,7 +378,7 @@
 .loop-scan-overlay.is-granted .loop-scan-iris { border-color: #fff; box-shadow: 0 0 24px rgba(255,90,31,.9); }
 .loop-login-form.is-scanning { opacity: .14; pointer-events: none; }
 @keyframes loop-card-flip { 0%, 12%, 100% { transform: perspective(900px) translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg) rotateZ(0deg) scale(1); } 32% { transform: perspective(900px) translate3d(-8px, -5px, 0) rotateX(2deg) rotateY(-10deg) rotateZ(-.5deg) scale(1.01); } 52% { transform: perspective(900px) translate3d(8px, -10px, 0) rotateX(-1deg) rotateY(12deg) rotateZ(.6deg) scale(1.015); } 72% { transform: perspective(900px) translate3d(5px, -4px, 0) rotateX(1deg) rotateY(7deg) rotateZ(.25deg) scale(1.006); } 88% { transform: perspective(900px) translate3d(-4px, -2px, 0) rotateX(-1deg) rotateY(-6deg) rotateZ(-.25deg) scale(1.003); } }
-@keyframes loop-card-flip-mobile { 0%, 14%, 100% { transform: perspective(1000px) translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg) rotateZ(0deg) scale(1); } 34% { transform: perspective(1000px) translate3d(-2px, -3px, 0) rotateX(1deg) rotateY(-3deg) rotateZ(-.15deg) scale(1.003); } 54% { transform: perspective(1000px) translate3d(2px, -5px, 0) rotateX(-.5deg) rotateY(3deg) rotateZ(.15deg) scale(1.005); } 76% { transform: perspective(1000px) translate3d(1px, -2px, 0) rotateX(.5deg) rotateY(2deg) rotateZ(.1deg) scale(1.002); } 90% { transform: perspective(1000px) translate3d(-1px, -1px, 0) rotateX(-.5deg) rotateY(-2deg) rotateZ(-.1deg) scale(1.001); } }
+@keyframes loop-card-float-mobile { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
 @keyframes loop-card-sheen { 0%, 55% { transform: translateX(-48%) rotate(8deg); opacity: 0; } 66% { opacity: 1; } 82%, 100% { transform: translateX(48%) rotate(8deg); opacity: 0; } }
 @keyframes loop-line-flow { from { background-position: 0 0; } to { background-position: 52px 0; } }
 @keyframes loop-packet-flow { from { left: 0; opacity: .15; } 12% { opacity: 1; } to { left: calc(100% - 6px); opacity: .1; } }
@@ -397,8 +397,12 @@
 @keyframes loop-endpoint-pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 @keyframes loop-junction-pulse { 0%, 100% { opacity: .52; } 50% { opacity: 1; } }
 @media (max-width: 900px) { .loop-network-visual { right: 12px; width: 52vw; opacity: .45; } }
-@media (max-width: 640px) { .loop-float-card { width: 100%; min-width: 0; transform-origin: center center; animation: loop-card-flip-mobile 8s cubic-bezier(.22,1,.36,1) infinite; } .loop-float-card::before { animation-duration: 8s; } }
+@media (max-width: 640px) { .loop-float-card { width: 100%; min-width: 0; transform-origin: center center; animation: loop-card-float-mobile 8s ease-in-out infinite; } .loop-float-card::before { animation-duration: 8s; } }
 @media (max-width: 380px) { .loop-float-card { padding-left: 1.25rem; padding-right: 1.25rem; animation-duration: 9s; } .loop-float-card::before { animation-duration: 9s; } }
 @media (max-width: 640px) { .loop-network-visual { top: 5px; right: -100px; width: 420px; opacity: .28; } .loop-network-caption { display: none; } }
 @media (max-width: 640px) { .loop-login-network { opacity: .28; } .loop-login-network .loop-network-line-four, .loop-login-network .loop-network-line-five, .loop-login-network .loop-network-line-six { opacity: .22; } }
 @media (prefers-reduced-motion: reduce) { .loop-float-card, .loop-float-card::before, .loop-network-core, .loop-network-line, .loop-network-line::after, .loop-network-node span, .loop-network-links .loop-network-route, .loop-network-endpoints, .loop-network-junctions circle, .loop-scan-overlay, .loop-scan-eye::after, .loop-scan-overlay:not(.is-granted) .loop-scan-eye, .loop-scan-overlay:not(.is-granted) .loop-scan-iris, .loop-scan-orbit, .loop-scan-meter span { animation: none; } .loop-network-signals { display: none; } }
+.login-shell { box-sizing: border-box; padding: max(1.25rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1.25rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
+.login-content { width: min(100%, 360px); min-width: 0; }
+@media (max-height: 620px) { .login-shell { align-items: flex-start; } .login-content { margin-block: auto; } }
+@media (max-width: 380px) { .loop-float-card { min-height: 0; padding: 1.25rem 1rem; } }

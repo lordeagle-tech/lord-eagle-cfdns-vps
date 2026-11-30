@@ -15,6 +15,7 @@ import Pm2DetailPage from "@/pages/pm2-detail";
 import SettingsPage from "@/pages/settings";
 import DnsPage from "@/pages/dns";
 import ConnectionsPage from "@/pages/connections";
+import WindowsServersPage from "@/pages/windows-servers";
 import RemoteTerminalPage from "@/pages/remote-terminal";
 import RemoteFilesPage from "@/pages/remote-files";
 import GithubControlPage from "@/pages/github-control";
@@ -106,6 +107,10 @@ function AppRoutes() {
 
       <Route path="/connections">
         <ProtectedLayout><ConnectionsPage /></ProtectedLayout>
+      </Route>
+
+      <Route path="/windows-servers">
+        <ProtectedLayout><WindowsServersPage /></ProtectedLayout>
       </Route>
 
       <Route path="/github-control">

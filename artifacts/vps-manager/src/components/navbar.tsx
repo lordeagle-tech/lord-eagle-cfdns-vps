@@ -2,7 +2,7 @@ import { Link, useLocation } from "wouter";
 import { useAuth } from "@/contexts/auth-context";
 import { Button } from "@/components/ui/button";
 import {
-  Home, FolderOpen, Terminal, Code2, Globe2, Server,
+  Home, FolderOpen, Terminal, Code2, Globe2, Server, Monitor,
   Github, Send, Instagram, HeadphonesIcon, LogOut, Menu, X, Settings, CloudUpload, ShieldCheck, Activity, BookOpen,
 } from "lucide-react";
 import { useState } from "react";
@@ -13,6 +13,7 @@ const NAV_LINKS = [
   { href: "/terminal", label: "Terminal", icon: Terminal },
   { href: "/dev", label: "Dev", icon: Code2 },
   { href: "/connections", label: "Connections", icon: Server },
+  { href: "/windows-servers", label: "Windows Servers", icon: Monitor },
   { href: "/github-control", label: "GitHub Control", icon: Github },
   { href: "/deploy-script", label: "Deploy Script", icon: CloudUpload },
   { href: "/firewall", label: "Firewall", icon: ShieldCheck },

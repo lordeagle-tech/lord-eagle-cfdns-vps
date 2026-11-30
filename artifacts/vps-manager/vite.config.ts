@@ -4,7 +4,8 @@ import tailwindcss from "@tailwindcss/vite";
 import path from "path";
 import runtimeErrorOverlay from "@replit/vite-plugin-runtime-error-modal";
 
-const rawPort = process.env.PORT ?? "3000";
+const rawPort = process.env.VITE_PORT ?? "5173";
+const apiTarget = process.env.API_PROXY_TARGET ?? "http://127.0.0.1:3000";
 
 const port = Number(rawPort);
 
@@ -50,6 +51,9 @@ export default defineConfig({
     port,
     host: "0.0.0.0",
     allowedHosts: true,
+    proxy: {
+      "/api": { target: apiTarget, changeOrigin: true, ws: true },
+    },
     fs: {
       strict: true,
       deny: ["**/.*"],

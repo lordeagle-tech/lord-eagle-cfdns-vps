@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Router, type Request, type Response } from "express";
-import { beginOAuth, clearOAuthCookie, completeOAuth, createSession, currentUser, destroySession, authenticateApiKey, revokeOtherSessions, setSessionCookie } from "../security/session";
+import { beginOAuth, clearOAuthCookie, completeOAuth, createSession, currentUser, destroySession, authenticateApiKey, hasSessionCookie, revokeOtherSessions, setSessionCookie } from "../security/session";
 import { checkLoginBlock, recordLoginFailure, resetLoginRateLimit } from "../security/login-rate-limit";
 import { isAdminIpAllowed, isTrustedBrowserOrigin } from "../middleware/auth";
 import { setApiKey } from "../key-store";
@@ -13,7 +13,7 @@ import {
 } from "../security/mfa";
 
 const router = Router();
-const cookieAuth = (req: Request) => (req.headers.cookie ?? "").split(";").some((part) => part.trim().startsWith("webdev_app_session="));
+const cookieAuth = hasSessionCookie;
 function rejectOrigin(req: Request, res: Response): boolean {
   if (!isTrustedBrowserOrigin(req)) { res.status(403).json({ error: "Request origin is not allowed" }); return true; }
   return false;
@@ -37,7 +37,7 @@ router.get("/auth/callback", checkLoginBlock, async (req, res) => {
       res.redirect("/login?mfa=1");
       return;
     }
-    setSessionCookie(res, await createSession(user), 30 * 86400);
+    setSessionCookie(res, await createSession(user));
     await resetLoginRateLimit(req);
     res.redirect("/");
   } catch {
@@ -78,7 +78,7 @@ router.post("/auth/key-login", checkLoginBlock, async (req, res) => {
       res.json({ mfaRequired: true });
       return;
     }
-    setSessionCookie(res, await createSession(user), 30 * 86400);
+    setSessionCookie(res, await createSession(user));
     await resetLoginRateLimit(req);
     (req as any).user = user;
     await audit(req, "auth.key_login", "user", user.id, "success").catch(() => undefined);
@@ -190,7 +190,7 @@ router.post("/auth/mfa/verify", checkLoginBlock, async (req, res) => {
     );
     const user = users[0];
     if (!user || user.role !== "admin") { clearMfaChallenge(res); res.status(401).json({ error: "Administrator account is unavailable" }); return; }
-    setSessionCookie(res, await createSession(user), 30 * 86400);
+    setSessionCookie(res, await createSession(user));
     clearMfaChallenge(res);
     await resetLoginRateLimit(req);
     (req as any).user = user;

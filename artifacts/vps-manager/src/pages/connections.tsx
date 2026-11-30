@@ -23,7 +23,15 @@ type Connection = {
   createdAt?: string;
   updatedAt?: string;
 };
-type HostInfo = { hostname: string; os: string; uptime: string };
+type HostInfo = {
+  hostname: string;
+  os: string;
+  osId?: string | null;
+  osLike?: string | null;
+  osVersion?: string | null;
+  osCodename?: string | null;
+  uptime: string;
+};
 type TestResult = { success: boolean; message: string; serverInfo: HostInfo | null; trustRequired?: boolean; fingerprint?: string };
 type Draft = {
   name: string;
@@ -463,7 +471,7 @@ export default function ConnectionsPage() {
                         {result.success ? <CircleCheck className="w-4 h-4 text-emerald-400" /> : <CircleX className="w-4 h-4 text-red-400" />}
                         {result.success ? "SSH handshake successful" : result.trustRequired ? "Verify host key before trusting" : "SSH connection failed"}
                       </div>
-                      {result.success && result.serverInfo ? <p className="mt-2 text-muted-foreground">{result.serverInfo.hostname} · {result.serverInfo.os} · up {result.serverInfo.uptime}</p> : <p className="mt-2 text-amber-100/80 break-words">{result.message}{result.fingerprint && <><br /><code className="select-all">{result.fingerprint}</code></>}</p>}
+                      {result.success && result.serverInfo ? <p className="mt-2 text-muted-foreground">{result.serverInfo.hostname} · {result.serverInfo.os}{result.serverInfo.osId && ` (${result.serverInfo.osId}${result.serverInfo.osVersion ? ` ${result.serverInfo.osVersion}` : ""})`}{result.serverInfo.osLike && ` · family: ${result.serverInfo.osLike}`} · up {result.serverInfo.uptime}</p> : <p className="mt-2 text-amber-100/80 break-words">{result.message}{result.fingerprint && <><br /><code className="select-all">{result.fingerprint}</code></>}</p>}
                     </div>
                   )}
 

@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
 import { z } from "zod";
 import { withSshClient, execCommand, getServerById } from "../lib/ssh";
+import { identifyOs } from "../lib/os-release";
 
 const router: IRouter = Router();
 const paramsSchema = z.object({ id: z.coerce.number().int().positive() });
@@ -20,14 +21,15 @@ router.get("/servers/:id/stats", async (req, res): Promise<void> => {
 
   try {
     const stats = await withSshClient(server, async (client) => {
-      const [cpuResult, memResult, diskResult, uptimeResult, hostnameResult, osResult, kernelResult, loadResult, cpuInfoResult] =
+      const [cpuResult, memResult, diskResult, uptimeResult, hostnameResult, osResult, osTypeResult, kernelResult, loadResult, cpuInfoResult] =
         await Promise.all([
           execCommand(client, "top -bn1 | grep '%Cpu\\|Cpu(s)' | head -1 | awk '{print $2}' | cut -d'%' -f1 2>/dev/null || echo 0"),
           execCommand(client, "free -b | grep Mem"),
           execCommand(client, "df -h | grep -v tmpfs | grep -v devtmpfs"),
           execCommand(client, "uptime -p 2>/dev/null || uptime"),
           execCommand(client, "hostname"),
-          execCommand(client, "cat /etc/os-release 2>/dev/null | grep PRETTY_NAME | cut -d'\"' -f2 || uname -o"),
+          execCommand(client, "cat /etc/os-release 2>/dev/null || cat /usr/lib/os-release 2>/dev/null || true"),
+          execCommand(client, "uname -s 2>/dev/null || echo Unknown OS"),
           execCommand(client, "uname -r"),
           execCommand(client, "cat /proc/loadavg 2>/dev/null | awk '{print $1, $2, $3}'"),
           execCommand(client, "nproc 2>/dev/null || grep -c processor /proc/cpuinfo 2>/dev/null || echo 1"),
@@ -80,7 +82,7 @@ router.get("/servers/:id/stats", async (req, res): Promise<void> => {
         disk,
         uptime: uptimeResult.stdout.trim(),
         loadAverage,
-        os: osResult.stdout.trim(),
+        ...identifyOs(osResult.stdout, osTypeResult.stdout),
         hostname: hostnameResult.stdout.trim(),
         kernel: kernelResult.stdout.trim(),
       };

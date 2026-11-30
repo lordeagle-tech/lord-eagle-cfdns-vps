@@ -45,7 +45,7 @@ export default function LoginPage() {
     if (!result.ok) setError(result.error ?? "Multi-factor verification failed");
   }
 
-  return <div className="relative min-h-full overflow-y-auto flex items-center justify-center px-4 py-5 sm:px-6 sm:py-8" style={{ background: "#0b0b0c" }}>
+  return <div className="login-shell relative min-h-[100dvh] overflow-y-auto flex items-center justify-center" style={{ background: "#0b0b0c" }}>
     <div className="pointer-events-none fixed inset-0" style={{ background: "radial-gradient(ellipse 65% 55% at 50% -10%, rgba(255,90,31,.2), transparent 70%)" }} />
     <div className="loop-login-network loop-network-visual" aria-hidden="true">
       <svg className="loop-network-links" viewBox="0 0 1000 700" preserveAspectRatio="none">
@@ -106,7 +106,7 @@ export default function LoginPage() {
       <div className="loop-network-node loop-network-node-four"><span />API / 04</div>
       <div className="loop-network-node loop-network-node-five"><span />EDGE / 05</div>
     </div>
-    <div className="relative z-10 w-full max-w-[360px]">
+    <div className="login-content relative z-10">
       <div className="text-center mb-6 sm:mb-9">
         <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl mb-5" style={{ background: "linear-gradient(135deg,#ff5a1f,#ffd1c2)", padding: 2 }}>
           <div className="w-full h-full rounded-2xl flex items-center justify-center" style={{ background: "#0b0b0c" }}><span className="text-sm font-black brand-gradient">LE</span></div>

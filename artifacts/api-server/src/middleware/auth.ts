@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
 import { isIP } from "node:net";
-import { currentUser, type AppUser } from "../security/session";
+import { currentUser, hasSessionCookie, type AppUser } from "../security/session";
 
 declare global {
   namespace Express {
@@ -8,7 +8,6 @@ declare global {
   }
 }
 
-const SESSION_COOKIE = "webdev_app_session";
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 function configuredOrigins(): Set<string> {
@@ -57,8 +56,7 @@ export async function requireApiKey(req: Request, res: Response, next: NextFunct
     }
     req.user = user;
 
-    const cookieAuth = (req.headers.cookie ?? "").split(";").some((part) => part.trim().startsWith(`${SESSION_COOKIE}=`));
-    if (cookieAuth && MUTATING_METHODS.has(req.method.toUpperCase()) && !isTrustedBrowserOrigin(req)) {
+    if (hasSessionCookie(req) && MUTATING_METHODS.has(req.method.toUpperCase()) && !isTrustedBrowserOrigin(req)) {
       res.status(403).json({ error: "Request origin is not allowed" });
       return;
     }

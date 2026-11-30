@@ -11,9 +11,9 @@ export interface AppUser {
   role: string;
 }
 
-const SESSION_COOKIE = "webdev_app_session";
+const SESSION_COOKIE = "__Host-cfdns_session";
 const OAUTH_COOKIE = "cfdns_oauth_nonce";
-const SESSION_DAYS = 30;
+const SESSION_TTL_SECONDS = 30 * 60;
 
 function hash(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -44,7 +44,7 @@ function safeEqual(a: string, b: string): boolean {
 function sessionSameSite(): "lax" | "strict" | "none" {
   const configured = (process.env.SESSION_COOKIE_SAME_SITE ?? "").toLowerCase();
   if (configured === "lax" || configured === "strict" || configured === "none") return configured;
-  return process.env.NODE_ENV === "production" ? "lax" : "none";
+  return "strict";
 }
 
 function isOAuthAdmin(identity: { openId: string; email?: string | null }): boolean {
@@ -56,13 +56,17 @@ function isOAuthAdmin(identity: { openId: string; email?: string | null }): bool
   );
 }
 
-export function setSessionCookie(res: Response, value: string, maxAgeSeconds: number): void {
+export function hasSessionCookie(req: Request): boolean {
+  return cookieValue(req, SESSION_COOKIE) !== null;
+}
+
+export function setSessionCookie(res: Response, value: string): void {
   res.cookie(SESSION_COOKIE, value, {
     httpOnly: true,
     secure: true,
     sameSite: sessionSameSite(),
     path: "/",
-    maxAge: maxAgeSeconds * 1000,
+    maxAge: SESSION_TTL_SECONDS * 1000,
   });
 }
 
@@ -89,7 +93,7 @@ async function upsertUser(
 
 export async function createSession(user: AppUser): Promise<string> {
   const token = randomBytes(32).toString("hex");
-  const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400_000);
+  const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000);
   await pool.execute(`DELETE FROM sessions WHERE expires_at < NOW() OR user_id = ?`, [user.id]);
   await pool.execute(`INSERT INTO sessions (user_id, token_hash, expires_at) VALUES (?, ?, ?)`, [user.id, hash(token), expiresAt]);
   return token;
@@ -135,7 +139,7 @@ export function beginOAuth(req: Request, res: Response): void {
   const nonce = randomBytes(24).toString("hex");
   const redirectUri = `${publicOrigin(req)}/api/auth/callback`;
   const state = Buffer.from(JSON.stringify({ redirectUri, nonce })).toString("base64url");
-  res.cookie(OAUTH_COOKIE, nonce, { httpOnly: true, secure: true, sameSite: sessionSameSite(), path: "/", maxAge: 600_000 });
+  res.cookie(OAUTH_COOKIE, nonce, { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 600_000 });
   const url = new URL(`${portal.replace(/\/$/, "")}/app-auth`);
   url.searchParams.set("appId", appId);
   url.searchParams.set("redirectUri", redirectUri);
@@ -184,7 +188,7 @@ export async function completeOAuth(req: Request): Promise<AppUser> {
 }
 
 export function clearOAuthCookie(res: Response): void {
-  res.clearCookie(OAUTH_COOKIE, { httpOnly: true, secure: true, sameSite: sessionSameSite(), path: "/" });
+  res.clearCookie(OAUTH_COOKIE, { httpOnly: true, secure: true, sameSite: "lax", path: "/" });
 }
 
 export async function destroySession(req: Request, res: Response): Promise<void> {

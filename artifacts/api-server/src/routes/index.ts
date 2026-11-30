@@ -17,6 +17,7 @@ import auditLogRouter from "./audit-log";
 import deploymentsRouter from "./deployments";
 import firewallRouter from "./firewall";
 import portsRouter from "./ports";
+import windowsServersRouter from "./windows-servers";
 import { requireApiKey, requireAdmin } from "../middleware/auth";
 
 const router: IRouter = Router();
@@ -35,6 +36,7 @@ router.use(githubSshRouter);
 router.use(settingsRouter);
 router.use(auditLogRouter);
 router.use(serversRouter);
+router.use(windowsServersRouter);
 router.use(remoteFilesRouter);
 router.use(processesRouter);
 router.use(statsRouter);

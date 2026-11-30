@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import { z } from "zod";
 import { pool } from "@workspace/db";
 import { withSshClient, execCommand } from "../lib/ssh";
+import { identifyOs } from "../lib/os-release";
 import { decryptSecret, encryptSecret } from "../security/crypto";
 import { audit } from "../security/audit";
 
@@ -182,12 +183,13 @@ router.post("/servers/:id/connect", async (req, res) => {
       return;
     }
     const result = await withSshClient(row, async (client) => {
-      const [{ stdout: os }, { stdout: uptime }, { stdout: hostname }] = await Promise.all([
-        execCommand(client, "uname -o 2>/dev/null || uname -s"),
+      const [{ stdout: release }, { stdout: osType }, { stdout: uptime }, { stdout: hostname }] = await Promise.all([
+        execCommand(client, "cat /etc/os-release 2>/dev/null || cat /usr/lib/os-release 2>/dev/null || true"),
+        execCommand(client, "uname -s 2>/dev/null || echo Unknown OS"),
         execCommand(client, "uptime -p 2>/dev/null || uptime"),
         execCommand(client, "hostname"),
       ]);
-      return { os: os.trim(), uptime: uptime.trim(), hostname: hostname.trim() };
+      return { ...identifyOs(release, osType), uptime: uptime.trim(), hostname: hostname.trim() };
     });
     await pool.execute(`UPDATE servers SET status='connected', updated_at=CURRENT_TIMESTAMP WHERE id=? AND owner_id=?`, [parsed.data.id, owner(req)]);
     await audit(req, "server.connect", "server", parsed.data.id, "success");

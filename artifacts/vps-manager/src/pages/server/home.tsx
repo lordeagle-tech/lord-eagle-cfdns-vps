@@ -67,6 +67,9 @@ export default function ServerHome() {
         <h1 className="text-3xl font-mono font-bold text-foreground tracking-tight">Telemetry_{server?.name || id}</h1>
         <div className="text-muted-foreground font-mono text-sm mt-1 flex flex-wrap gap-4 items-center">
           <span className="flex items-center gap-1"><Info className="w-3 h-3"/> {stats?.os}</span>
+          {stats?.osId && <span>Distro ID: {stats.osId}</span>}
+          {stats?.osVersion && <span>Version: {stats.osVersion}</span>}
+          {stats?.osLike && <span>Family: {stats.osLike}</span>}
           <span className="flex items-center gap-1"><Clock className="w-3 h-3"/> {stats?.uptime}</span>
           <span>Kernel: {stats?.kernel}</span>
         </div>

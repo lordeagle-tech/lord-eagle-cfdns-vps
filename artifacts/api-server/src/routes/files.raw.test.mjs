@@ -18,8 +18,15 @@ before(async () => {
     headers: { Authorization: `Bearer ${API_KEY}`, Origin: APP_ORIGIN },
   });
   assert.equal(response.status, 200, "temporary integration login should succeed");
-  sessionCookie = (response.headers.get("set-cookie") ?? "").split(";")[0];
-  assert.match(sessionCookie, /^webdev_app_session=/);
+  const setCookie = response.headers.get("set-cookie") ?? "";
+  sessionCookie = setCookie.split(";")[0];
+  const configuredSameSite = (process.env.SESSION_COOKIE_SAME_SITE ?? "").toLowerCase();
+  const expectedSameSite = ["lax", "strict", "none"].includes(configuredSameSite) ? configuredSameSite : "strict";
+  assert.match(sessionCookie, /^__Host-cfdns_session=/);
+  assert.match(setCookie, /;\s*httponly/i);
+  assert.match(setCookie, /;\s*secure/i);
+  assert.match(setCookie, new RegExp(`;\\s*samesite=${expectedSameSite}`, "i"));
+  assert.match(setCookie, /;\s*path=\//i);
 });
 
 async function get(path, authenticated = true) {
