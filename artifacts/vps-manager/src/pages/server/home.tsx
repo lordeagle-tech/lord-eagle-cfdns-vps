@@ -1,25 +1,61 @@
 import { useParams } from "wouter";
-import { useGetServerStats, getGetServerStatsQueryKey, useGetServer, getGetServerQueryKey } from "@workspace/api-client-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Progress } from "@/components/ui/progress";
-import { Skeleton } from "@/components/ui/skeleton";
+import { useQuery } from "@tanstack/react-query";
+import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
+import { Progress } from "../../components/ui/progress";
+import { Skeleton } from "../../components/ui/skeleton";
 import { Cpu, HardDrive, MemoryStick, Activity, Clock, Info } from "lucide-react";
 import { useMemo } from "react";
 
+interface Server {
+  name: string;
+  status: string;
+}
+
+interface DiskStats {
+  size: string;
+  used: string;
+  usePercent: string;
+  mountedOn: string;
+}
+
+interface ServerStats {
+  cpu: { usage: number; cores: number; model: string };
+  memory: { total: number; used: number; usagePercent: number };
+  disk: DiskStats[];
+  uptime: string;
+  loadAverage: number[];
+  os: string;
+  osId?: string;
+  osVersion?: string;
+  osLike?: string;
+  hostname: string;
+  kernel: string;
+}
+
+async function fetchApi<T>(path: string): Promise<T> {
+  const response = await fetch(path, { credentials: "include", cache: "no-store" });
+  if (!response.ok) {
+    throw new Error(`Request failed (${response.status})`);
+  }
+  return response.json() as Promise<T>;
+}
+
 export default function ServerHome() {
   const { id } = useParams<{ id: string }>();
-  const serverId = parseInt(id);
+  const serverId = Number.parseInt(id ?? "", 10);
+  const serverEnabled = Number.isInteger(serverId) && serverId > 0;
 
-  const { data: server } = useGetServer(serverId, {
-    query: { enabled: !!serverId, queryKey: getGetServerQueryKey(serverId) }
+  const { data: server } = useQuery({
+    queryKey: ["server", serverId],
+    queryFn: () => fetchApi<Server>(`/api/servers/${serverId}`),
+    enabled: serverEnabled,
   });
 
-  const { data: stats, isLoading, isError } = useGetServerStats(serverId, {
-    query: { 
-      enabled: !!serverId, 
-      queryKey: getGetServerStatsQueryKey(serverId),
-      refetchInterval: 10000 // auto refresh every 10s
-    }
+  const { data: stats, isLoading, isError } = useQuery({
+    queryKey: ["serverStats", serverId],
+    queryFn: () => fetchApi<ServerStats>(`/api/servers/${serverId}/stats`),
+    enabled: serverEnabled,
+    refetchInterval: 10000,
   });
 
   const formatBytes = (bytes: number) => {
