@@ -53,6 +53,7 @@ export default defineConfig({
     allowedHosts: true,
     proxy: {
       "/api": { target: apiTarget, changeOrigin: true, ws: true },
+      "/guacamole": { target: "http://127.0.0.1:8080", changeOrigin: true, ws: true },
     },
     fs: {
       strict: true,

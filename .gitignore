@@ -17,6 +17,7 @@ node_modules
 !.env.example
 .xcm_key
 .xcm_key.tmp-*
+.test-access-key.txt
 *.pem
 *.key
 *.ppk

@@ -103,6 +103,7 @@ systemctl enable --now mariadb
 DB_PASSWORD="$(openssl rand -hex 24)"
 API_KEY="$(openssl rand -hex 32)"
 APP_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+GUACAMOLE_JSON_SECRET_KEY="$(openssl rand -hex 16)"
 printf '%s\n' "$API_KEY" > "$API_KEY_FILE"
 chown "$APP_USER:$APP_USER" "$API_KEY_FILE"
 chmod 0600 "$API_KEY_FILE"
@@ -141,6 +142,7 @@ API_KEY=${API_KEY}
 FILE_MANAGER_ROOTS=/var/www,/opt/cfdns-manager
 DATABASE_URL=mysql://${DB_USER}:${DB_PASSWORD}@127.0.0.1:3306/${DB_NAME}
 APP_ENCRYPTION_KEY=${APP_ENCRYPTION_KEY}
+GUACAMOLE_JSON_SECRET_KEY=${GUACAMOLE_JSON_SECRET_KEY}
 EOF
 chown root:root "$ENV_FILE"
 chmod 0600 "$ENV_FILE"
@@ -206,6 +208,21 @@ server {
     listen 80;
     listen [::]:80;
     server_name ${DOMAIN};
+
+    location ^~ /guacamole/ {
+        proxy_pass http://127.0.0.1:8080/guacamole/;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection \$connection_upgrade;
+        proxy_buffering off;
+        proxy_read_timeout 3600;
+        access_log off;
+        add_header Referrer-Policy no-referrer always;
+    }
 
     location / {
         proxy_pass http://127.0.0.1:3000;

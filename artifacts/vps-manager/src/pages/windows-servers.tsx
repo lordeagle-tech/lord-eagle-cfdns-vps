@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { Download, Monitor, Pencil, Plus, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Download, Maximize, Monitor, MonitorPlay, Pencil, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
@@ -75,6 +76,12 @@ export default function WindowsServersPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [desktopOpen, setDesktopOpen] = useState(false);
+  const [desktopServer, setDesktopServer] = useState<WindowsServer | null>(null);
+  const [desktopUrl, setDesktopUrl] = useState("");
+  const [desktopError, setDesktopError] = useState("");
+  const [desktopLoading, setDesktopLoading] = useState(false);
+  const desktopFrame = useRef<HTMLIFrameElement>(null);
 
   async function loadServers() {
     setLoading(true);
@@ -193,6 +200,40 @@ export default function WindowsServersPage() {
     }
   }
 
+  async function openDesktop(server: WindowsServer) {
+    setDesktopServer(server);
+    setDesktopOpen(true);
+    setDesktopUrl("");
+    setDesktopError("");
+    setDesktopLoading(true);
+    try {
+      const response = await fetch(`/api/windows-servers/${server.id}/desktop`, {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const body = await response.json() as { url?: string };
+      if (!body.url?.startsWith("/guacamole/")) throw new Error("The desktop gateway returned an invalid URL.");
+      setDesktopUrl(body.url);
+    } catch (error) {
+      setDesktopError(error instanceof Error ? error.message : "Could not start the Windows desktop.");
+    } finally {
+      setDesktopLoading(false);
+    }
+  }
+
+  async function enterDesktopFullscreen() {
+    try {
+      await desktopFrame.current?.requestFullscreen();
+    } catch (error) {
+      toast({
+        title: "Could not enter fullscreen",
+        description: error instanceof Error ? error.message : "Fullscreen is not available in this browser.",
+        variant: "destructive",
+      });
+    }
+  }
+
   return (
     <div className="flex-1 min-h-0 overflow-y-auto" style={{ background: "#0b0b0c" }}>
       <div className="max-w-screen-xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
@@ -203,7 +244,7 @@ export default function WindowsServersPage() {
               <span className="ops-kicker">Windows / Remote Desktop</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight"><span className="brand-gradient">Windows Servers</span></h1>
-            <p className="text-sm text-muted-foreground mt-1">Save RDP profiles and maintain Windows inventory.</p>
+            <p className="text-sm text-muted-foreground mt-1">Open a full interactive Windows desktop in your browser and manage the server as its signed-in Windows user.</p>
           </div>
           <Button onClick={openNewForm} className="gap-2 self-start sm:self-auto" style={{ background: "linear-gradient(135deg,#ff5a1f,#ffd1c2)", color: "#0b0b0c" }}>
             <Plus className="w-4 h-4" /> Add Windows Server
@@ -211,7 +252,7 @@ export default function WindowsServersPage() {
         </header>
 
         <div className="rounded-xl border border-amber-400/25 bg-amber-400/5 p-4 text-sm text-amber-100/80">
-          RDP opens in your device’s Remote Desktop app; this page does not provide an in-browser desktop. Passwords are never saved here—your RDP client will prompt for them. Windows inventory below is entered manually.
+          The browser desktop uses Apache Guacamole over RDP. Sign-in is prompted by the gateway for each session; Windows credentials are not saved by this app. The gateway must be configured, and the Windows host must allow RDP from the gateway. Version, build, and role labels on profiles are still entered manually.
         </div>
 
         {showForm && (
@@ -219,7 +260,7 @@ export default function WindowsServersPage() {
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2 className="font-bold text-lg">{editingId ? "Edit Windows server" : "Add a Windows server"}</h2>
-                <p className="text-xs text-muted-foreground mt-1">Connection details are saved to your account. No password is requested or stored.</p>
+                <p className="text-xs text-muted-foreground mt-1">Only the RDP address and profile details are saved. The gateway prompts for Windows sign-in; passwords are not stored.</p>
               </div>
               <Button type="button" variant="ghost" size="icon" onClick={closeForm} aria-label="Close form"><X className="w-4 h-4" /></Button>
             </div>
@@ -274,7 +315,7 @@ export default function WindowsServersPage() {
           <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.015] p-8 sm:p-12 text-center">
             <Monitor className="w-10 h-10 mx-auto mb-3 text-[#ff5a1f]" />
             <h3 className="font-semibold">No Windows servers yet</h3>
-            <p className="text-sm text-muted-foreground mt-1 mb-5">Add an RDP profile to keep connection details and inventory together.</p>
+            <p className="text-sm text-muted-foreground mt-1 mb-5">Add an RDP profile to open a live Windows desktop in your browser.</p>
             {!showForm && <Button onClick={openNewForm} className="gap-2"><Plus className="w-4 h-4" /> Add your first Windows server</Button>}
           </div>
         ) : (
@@ -305,6 +346,9 @@ export default function WindowsServersPage() {
                 </div>
                 {server.notes && <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words">{server.notes}</p>}
                 <div className="flex flex-wrap justify-end gap-2 border-t border-white/5 pt-3">
+                  <Button size="sm" onClick={() => void openDesktop(server)} className="gap-1.5" style={{ background: "linear-gradient(135deg,#ff5a1f,#ffd1c2)", color: "#0b0b0c" }}>
+                    <MonitorPlay className="w-3.5 h-3.5" /> Open Desktop
+                  </Button>
                   <Button size="sm" variant="outline" onClick={() => handleDownload(server)} className="gap-1.5"><Download className="w-3.5 h-3.5" /> Download .rdp</Button>
                   <Button size="sm" variant="ghost" onClick={() => openEditForm(server)} className="gap-1.5"><Pencil className="w-3.5 h-3.5" /> Edit</Button>
                   <Button size="sm" variant="ghost" onClick={() => void removeProfile(server)} className="gap-1.5 text-destructive"><Trash2 className="w-3.5 h-3.5" /> Remove</Button>
@@ -314,6 +358,53 @@ export default function WindowsServersPage() {
           </div>
         )}
       </div>
+      <Dialog
+        open={desktopOpen}
+        onOpenChange={(open) => {
+          setDesktopOpen(open);
+          if (!open) {
+            setDesktopUrl("");
+            setDesktopError("");
+            setDesktopServer(null);
+          }
+        }}
+      >
+        <DialogContent className="flex h-[94vh] w-[96vw] max-w-none flex-col gap-3 p-4">
+          <DialogHeader className="pr-10">
+            <DialogTitle className="flex items-center gap-2">
+              <Monitor className="h-4 w-4 text-[#ff5a1f]" />
+              {desktopServer ? `${desktopServer.name} · Windows desktop` : "Windows desktop"}
+            </DialogTitle>
+            <DialogDescription>
+              Enter credentials in the remote desktop sign-in prompt. This panel does not store them.
+            </DialogDescription>
+          </DialogHeader>
+          {desktopLoading && <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">Preparing a secure desktop session…</div>}
+          {desktopError && <p className="rounded-lg border border-red-500/30 bg-red-500/5 p-4 text-sm text-red-300" role="alert">{desktopError}</p>}
+          {desktopUrl && (
+            <div className="relative min-h-0 flex-1 overflow-hidden rounded-lg border border-white/10 bg-black">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="absolute right-3 top-3 z-10 gap-2 bg-black/80"
+                onClick={() => void enterDesktopFullscreen()}
+              >
+                <Maximize className="h-3.5 w-3.5" /> Fullscreen
+              </Button>
+              <iframe
+                ref={desktopFrame}
+                title={desktopServer ? `Remote Windows desktop: ${desktopServer.name}` : "Remote Windows desktop"}
+                src={desktopUrl}
+                referrerPolicy="no-referrer"
+                allow="clipboard-read; clipboard-write; fullscreen"
+                allowFullScreen
+                className="h-full w-full border-0"
+              />
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

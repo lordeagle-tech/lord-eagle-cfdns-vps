@@ -111,6 +111,46 @@ pnpm --filter @workspace/vps-manager run dev
 
 The API runs on the configured server port and the Vite frontend runs on its development port. The frontend proxies `/api` requests to the API during development.
 
+### Browser-based Windows desktop
+
+The **Windows Servers** page can open a full interactive RDP session in the browser through Apache Guacamole. The app creates a short-lived, signed connection ticket for the selected saved profile. Guacamole prompts for Windows credentials; the app does not collect or store the RDP password. The Windows session has the permissions of the Windows account you sign in with.
+
+For local development, install Docker Engine with Docker Compose, generate a 128-bit hexadecimal key, and put that same key in `.env` as `GUACAMOLE_JSON_SECRET_KEY`:
+
+```bash
+openssl rand -hex 16
+docker compose -f docker-compose.guacamole.yml up --build -d
+```
+
+The Guacamole web service binds to `127.0.0.1:8080`; Vite proxies `/guacamole/` and its WebSocket traffic. Start the API and frontend as described above after setting the key. To stop the gateway, run `docker compose -f docker-compose.guacamole.yml down`.
+
+For a fresh self-hosted installation, the installer provisions the shared signing key and the Nginx `/guacamole/` WebSocket proxy. After installing Docker Engine and its Compose plugin, start the gateway with:
+
+```bash
+sudo bash scripts/start-guacamole.sh
+```
+
+For an older installation, add a `/guacamole/` location to the existing Nginx `server` block before starting the gateway:
+
+```nginx
+location ^~ /guacamole/ {
+    proxy_pass http://127.0.0.1:8080/guacamole/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_buffering off;
+    proxy_read_timeout 3600;
+    access_log off;
+    add_header Referrer-Policy no-referrer always;
+}
+```
+
+Then validate/reload Nginx and run `sudo bash scripts/start-guacamole.sh`. For an Azure Windows VM, enable Remote Desktop with Network Level Authentication and restrict inbound TCP 3389 in its Network Security Group to the CFDNS host's egress IP (or a private network path). Do not expose RDP to the public internet. The Guacamole gateway must be able to reach the Windows host on its saved RDP address and port.
+
 ### Production build
 
 ```bash

@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { pool } from "@workspace/db";
 import { audit } from "../security/audit";
+import { createGuacamoleAuthData } from "../lib/guacamole-json-auth";
 
 const router = Router();
 const idSchema = z.object({ id: z.coerce.number().int().positive() });
@@ -56,6 +57,28 @@ router.get("/windows-servers", async (req, res) => {
     [owner(req)],
   );
   res.json(rows);
+});
+
+router.post("/windows-servers/:id/desktop", async (req, res) => {
+  const parsed = idSchema.safeParse(req.params);
+  if (!parsed.success) { res.status(400).json({ error: "Invalid Windows server id" }); return; }
+  const profile = await findProfile(parsed.data.id, owner(req));
+  if (!profile) { res.status(404).json({ error: "Windows server not found" }); return; }
+
+  const secret = process.env.GUACAMOLE_JSON_SECRET_KEY;
+  if (!secret) {
+    res.status(503).json({ error: "The browser desktop gateway is not configured on this server." });
+    return;
+  }
+
+  try {
+    const data = createGuacamoleAuthData(profile, owner(req), secret);
+    await audit(req, "windows_server.desktop", "windows_server", profile.id, "success");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.json({ url: `/guacamole/?data=${encodeURIComponent(data)}` });
+  } catch (error) {
+    res.status(503).json({ error: error instanceof Error ? error.message : "Could not create a desktop session." });
+  }
 });
 
 router.post("/windows-servers", async (req, res) => {
