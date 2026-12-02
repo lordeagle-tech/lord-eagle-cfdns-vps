@@ -276,7 +276,7 @@ export default function WindowsServersPage() {
                   <Input required type="number" min={1} max={65535} className={`${fieldClass} font-mono`} value={draft.port} onChange={(event) => setField("port", Number(event.target.value))} />
                 </label>
                 <label className="space-y-1.5 text-xs text-muted-foreground">Username <span className="opacity-60">(optional)</span>
-                  <Input maxLength={191} autoComplete="off" className={`${fieldClass} font-mono`} placeholder="DOMAIN\\username" value={draft.username ?? ""} onChange={(event) => setField("username", event.target.value)} />
+                  <Input maxLength={191} autoComplete="off" className={`${fieldClass} font-mono`} placeholder="DOMAIN\username" value={draft.username ?? ""} onChange={(event) => setField("username", event.target.value)} />
                 </label>
                 <label className="space-y-1.5 text-xs text-muted-foreground">Windows version
                   <Input maxLength={191} className={fieldClass} placeholder="Windows Server 2022" value={draft.windowsVersion ?? ""} onChange={(event) => setField("windowsVersion", event.target.value)} />
