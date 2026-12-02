@@ -8,10 +8,7 @@ services:
       - desktop
 
   guacamole:
-    build:
-      context: ./docker/guacamole
-      dockerfile: Dockerfile
-    image: cfdns-guacamole:1.6.0
+    image: guacamole/guacamole:1.6.0
     restart: unless-stopped
     depends_on:
       - guacd
