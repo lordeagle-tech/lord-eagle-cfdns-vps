@@ -19,7 +19,7 @@ export function createGuacamoleAuthData(
   const key = Buffer.from(secretHex, "hex");
   const json = Buffer.from(JSON.stringify({
     username: `cfdns-${ownerId}`,
-    expires: now + 120_000,
+    expires: now + 10 * 60_000,
     singleUse: true,
     connections: {
       [connection.name]: {

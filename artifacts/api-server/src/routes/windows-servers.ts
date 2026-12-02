@@ -1,3 +1,4 @@
+import { connect, isIP } from "node:net";
 import { Router } from "express";
 import { z } from "zod";
 import { pool } from "@workspace/db";
@@ -7,9 +8,16 @@ import { createGuacamoleAuthData } from "../lib/guacamole-json-auth";
 const router = Router();
 const idSchema = z.object({ id: z.coerce.number().int().positive() });
 const safeLine = (max: number, min = 0) => z.string().min(min).max(max).refine((value) => !/[\u0000-\u001f\u007f]/.test(value), "Control characters are not allowed");
+function validHost(value: string): boolean {
+  if (isIP(value) !== 0) return true;
+  return /^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(value);
+}
+const hostSchema = safeLine(255, 1)
+  .transform((value) => (value.startsWith("[") && value.endsWith("]") ? value.slice(1, -1) : value))
+  .refine(validHost, "Enter a valid hostname, IPv4, or IPv6 address");
 const profileSchema = z.object({
   name: safeLine(191, 1),
-  host: safeLine(255, 1),
+  host: hostSchema,
   port: z.coerce.number().int().min(1).max(65535).default(3389),
   username: safeLine(191).optional(),
   windowsVersion: safeLine(191).optional(),
@@ -48,6 +56,27 @@ async function findProfile(id: number, ownerId: number): Promise<any | null> {
   return rows[0] ?? null;
 }
 
+function probeTcp(host: string, port: number): Promise<{ reachable: boolean; error: string | null }> {
+  return new Promise((resolve) => {
+    const socket = connect({ host, port });
+    let finished = false;
+    const finish = (reachable: boolean, error: string | null) => {
+      if (finished) return;
+      finished = true;
+      socket.destroy();
+      resolve({ reachable, error });
+    };
+    socket.setTimeout(5000);
+    socket.once("connect", () => finish(true, null));
+    socket.once("timeout", () => finish(false, "Connection timed out after 5 seconds."));
+    socket.once("error", (error) => finish(false, error.message));
+  });
+}
+
+router.get("/windows-servers/gateway-status", (_req, res) => {
+  res.json({ configured: Boolean(process.env.GUACAMOLE_JSON_SECRET_KEY) });
+});
+
 router.get("/windows-servers", async (req, res) => {
   const [rows] = await pool.query<any[]>(
     `SELECT id, name, host, port, username, windows_version AS windowsVersion,
@@ -57,6 +86,16 @@ router.get("/windows-servers", async (req, res) => {
     [owner(req)],
   );
   res.json(rows);
+});
+
+router.post("/windows-servers/:id/test", async (req, res) => {
+  const parsed = idSchema.safeParse(req.params);
+  if (!parsed.success) { res.status(400).json({ error: "Invalid Windows server id" }); return; }
+  const profile = await findProfile(parsed.data.id, owner(req));
+  if (!profile) { res.status(404).json({ error: "Windows server not found" }); return; }
+  const result = await probeTcp(String(profile.host), Number(profile.port));
+  await audit(req, "windows_server.test", "windows_server", profile.id, result.reachable ? "success" : "failed", { host: profile.host, port: profile.port });
+  res.json({ reachable: result.reachable, host: profile.host, port: profile.port, error: result.error });
 });
 
 router.post("/windows-servers/:id/desktop", async (req, res) => {

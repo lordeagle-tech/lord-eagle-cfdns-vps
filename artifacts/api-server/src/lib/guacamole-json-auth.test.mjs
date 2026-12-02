@@ -23,7 +23,7 @@ test("creates a signed, encrypted, expiring RDP ticket without Windows credentia
 
   assert.deepEqual(signature, expectedSignature);
   assert.equal(payload.username, "cfdns-42");
-  assert.equal(payload.expires, 121_000);
+  assert.equal(payload.expires, 601_000);
   assert.equal(payload.singleUse, true);
   assert.equal(payload.connections["test-windows"].protocol, "rdp");
   assert.equal(payload.connections["test-windows"].parameters.hostname, "203.0.113.12");

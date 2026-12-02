@@ -4,12 +4,22 @@ services:
     restart: unless-stopped
     expose:
       - "4822"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 100
     networks:
       - desktop
 
   guacamole:
     image: guacamole/guacamole:1.6.0
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 200
     depends_on:
       - guacd
     environment:
