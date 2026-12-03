@@ -5,6 +5,7 @@ import {
   FolderOpen,
   Github,
   Globe2,
+  Monitor,
   Server,
   Settings,
   ShieldCheck,
@@ -79,7 +80,9 @@ export const DOC_SECTIONS: DocSection[] = [
         items: [
           "Host information includes CPU/load, memory, a selected disk, uptime, OS/kernel, network interfaces, mounts, and logged-in users when the host tools are available.",
           "Resource alerts are informational: CPU, memory, or selected disk at 80% is a warning and 90% is critical. Host details and PM2 list refresh periodically; refresh manually to request an update.",
-          "PM2 cards show process state and resource use. Process detail provides logs, search and filtering, start/stop/restart, log clearing, rebuild-and-restart, and Git context when available.",
+          "PM2 cards show process state and resource use. Process detail provides logs, search and filtering, start/stop/restart, log clearing, delete, rebuild-and-restart, and Git context when available.",
+          "The panel runs as the unprivileged cfdns account, so it only sees PM2 processes owned by that account by default. To monitor and control root-owned PM2 services, run scripts/enable-pm2-root-access.sh on the VPS; it grants scoped access through a root-owned PM2 bridge for listing, logs, start/stop/restart, log clearing, and delete.",
+          "Deleting a PM2 process removes it from PM2 management. It does not delete the application's files or log files.",
           "The dashboard can discover Nginx sites and nearby Git repositories and perform limited HTTP checks. These are server-side observations, not proof that a site is reachable from every network.",
           "Recent DNS activity shows selected audit fields; sensitive audit details are not displayed in that summary.",
         ],
@@ -128,6 +131,35 @@ export const DOC_SECTIONS: DocSection[] = [
           "Remote Terminal is an interactive SSH shell on that saved host. Commands run as the saved SSH username; the app does not add sudo automatically. If you saved a root account, its shell has root authority.",
           "Remote terminal sessions require an administrator and a pinned host key, allow up to two active sessions per administrator, and expire after two hours. Reconnect starts a new shell session.",
           "Real saved-host SSH actions are disabled in shared development Preview. Use a production installation and a trusted browser/network for real credentials and remote operations.",
+        ],
+        kind: "warning",
+      },
+    ],
+  },
+  {
+    id: "windows-desktop",
+    title: "Windows desktop",
+    summary:
+      "Add only the server IP, Windows username, and password, then open the desktop in your browser.",
+    icon: Monitor,
+    links: [{ label: "Manage Windows Servers", href: "/windows-servers" }],
+    groups: [
+      {
+        title: "Add a Windows server",
+        kind: "steps",
+        items: [
+          "Enter the hostname or IP address, the Windows username, and the password your provider gave you. Profile name, port, version, and other details are optional.",
+          "Use Check host to confirm DNS resolution and whether TCP 3389 is reachable from the panel. The check can also suggest a profile name from reverse DNS or the host.",
+          "The password is encrypted with the panel's APP_ENCRYPTION_KEY before it is stored and is never returned by the API. Leaving the password blank while editing keeps the saved password.",
+          "Open Desktop creates a short-lived Guacamole ticket and signs in with the saved credentials. Self-signed RDP certificates are accepted for this connection.",
+        ],
+      },
+      {
+        title: "Reachability and security",
+        items: [
+          "The Windows host must allow RDP from the panel host, and its cloud security group must permit TCP 3389 from the panel's egress address. Do not expose RDP to the public internet.",
+          "Saved credentials let anyone with panel administrator access open that Windows session. Keep panel access tightly restricted, and remove the saved password or profile when it is no longer needed.",
+          "If the host is not reachable, confirm the provider firewall/security list, Windows Remote Desktop settings, and Network Level Authentication before retrying.",
         ],
         kind: "warning",
       },

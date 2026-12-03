@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Activity, Download, Maximize, Monitor, MonitorPlay, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { Activity, CheckCircle2, Download, KeyRound, Loader2, Maximize, Monitor, MonitorPlay, Pencil, Plus, Radar, Search, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -12,6 +12,7 @@ type WindowsServer = {
   host: string;
   port: number;
   username: string | null;
+  hasPassword: boolean;
   windowsVersion: string | null;
   edition: string | null;
   build: string | null;
@@ -20,13 +21,37 @@ type WindowsServer = {
   notes: string | null;
 };
 
-type Draft = Omit<WindowsServer, "id">;
+type Draft = {
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  windowsVersion: string;
+  edition: string;
+  build: string;
+  machineName: string;
+  role: string;
+  notes: string;
+};
+
+type Detection = {
+  host: string;
+  port: number;
+  addresses: string[];
+  reachable: boolean;
+  reverseDns: string | null;
+  suggestedName: string;
+  certificateName: string | null;
+  warning: string | null;
+};
 
 const emptyDraft = (): Draft => ({
   name: "",
   host: "",
   port: 3389,
   username: "",
+  password: "",
   windowsVersion: "",
   edition: "",
   build: "",
@@ -80,8 +105,12 @@ export default function WindowsServersPage() {
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [clearPassword, setClearPassword] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [detecting, setDetecting] = useState(false);
+  const [detection, setDetection] = useState<Detection | null>(null);
+  const [detectError, setDetectError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [desktopOpen, setDesktopOpen] = useState(false);
   const [desktopServer, setDesktopServer] = useState<WindowsServer | null>(null);
@@ -122,6 +151,9 @@ export default function WindowsServersPage() {
   function openNewForm() {
     setEditingId(null);
     setDraft(emptyDraft());
+    setClearPassword(false);
+    setDetection(null);
+    setDetectError("");
     setShowForm(true);
   }
 
@@ -132,6 +164,7 @@ export default function WindowsServersPage() {
       host: server.host,
       port: server.port,
       username: server.username ?? "",
+      password: "",
       windowsVersion: server.windowsVersion ?? "",
       edition: server.edition ?? "",
       build: server.build ?? "",
@@ -139,6 +172,9 @@ export default function WindowsServersPage() {
       role: server.role ?? "",
       notes: server.notes ?? "",
     });
+    setClearPassword(false);
+    setDetection(null);
+    setDetectError("");
     setShowForm(true);
   }
 
@@ -146,27 +182,66 @@ export default function WindowsServersPage() {
     setShowForm(false);
     setEditingId(null);
     setDraft(emptyDraft());
+    setClearPassword(false);
+    setDetection(null);
+    setDetectError("");
   }
 
   function setField<K extends keyof Draft>(key: K, value: Draft[K]) {
     setDraft((current) => ({ ...current, [key]: value }));
   }
 
+  async function detectHost(host = draft.host) {
+    if (!host.trim()) {
+      setDetectError("Enter the server IP or hostname first.");
+      return;
+    }
+    setDetecting(true);
+    setDetectError("");
+    setDetection(null);
+    try {
+      const response = await fetch("/api/windows-servers/detect", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ host: host.trim(), port: Number(draft.port) || 3389 }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const result = await response.json() as Detection;
+      setDetection(result);
+      setDraft((current) => ({
+        ...current,
+        host: result.host,
+        name: current.name.trim() || result.suggestedName,
+      }));
+    } catch (error) {
+      setDetectError(error instanceof Error ? error.message : "Could not check the Windows host.");
+    } finally {
+      setDetecting(false);
+    }
+  }
+
   async function saveProfile(event: FormEvent) {
     event.preventDefault();
     setSaving(true);
     try {
-      const payload = {
-        ...draft,
+      const payload: Record<string, unknown> = {
+        host: draft.host.trim(),
         port: Number(draft.port),
-        username: draft.username?.trim() || undefined,
-        windowsVersion: draft.windowsVersion?.trim() || undefined,
-        edition: draft.edition?.trim() || undefined,
-        build: draft.build?.trim() || undefined,
-        machineName: draft.machineName?.trim() || undefined,
-        role: draft.role?.trim() || undefined,
-        notes: draft.notes?.trim() || undefined,
+        username: draft.username.trim() || undefined,
+        windowsVersion: draft.windowsVersion.trim() || undefined,
+        edition: draft.edition.trim() || undefined,
+        build: draft.build.trim() || undefined,
+        machineName: draft.machineName.trim() || undefined,
+        role: draft.role.trim() || undefined,
+        notes: draft.notes.trim() || undefined,
       };
+      const name = draft.name.trim();
+      if (name) payload.name = name;
+
+      if (clearPassword) payload.password = "";
+      else if (draft.password !== "") payload.password = draft.password;
+
       const response = await fetch(editingId ? `/api/windows-servers/${editingId}` : "/api/windows-servers", {
         method: editingId ? "PATCH" : "POST",
         credentials: "include",
@@ -300,7 +375,7 @@ export default function WindowsServersPage() {
               <span className="ops-kicker">Windows / Remote Desktop</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight"><span className="brand-gradient">Windows Servers</span></h1>
-            <p className="text-sm text-muted-foreground mt-1">Open a full interactive Windows desktop in your browser and manage the server as its signed-in Windows user.</p>
+            <p className="text-sm text-muted-foreground mt-1">Add the IP, username, and password from your provider, then open a full Windows desktop in your browser.</p>
           </div>
           <Button onClick={openNewForm} className="gap-2 self-start sm:self-auto" style={{ background: "linear-gradient(135deg,#ff5a1f,#ffd1c2)", color: "#0b0b0c" }}>
             <Plus className="w-4 h-4" /> Add Windows Server
@@ -308,7 +383,7 @@ export default function WindowsServersPage() {
         </header>
 
         <div className="rounded-xl border border-amber-400/25 bg-amber-400/5 p-4 text-sm text-amber-100/80">
-          The browser desktop uses Apache Guacamole over RDP. Sign-in is prompted by the gateway for each session; Windows credentials are not saved by this app. The gateway must be configured, and the Windows host must allow RDP from the gateway. Version, build, and role labels on profiles are still entered manually.
+          Windows credentials are encrypted and stored on this panel so the desktop can sign in automatically. Only add servers you trust, and keep panel administrator access restricted.
         </div>
 
         {gatewayReady === false && (
@@ -329,43 +404,123 @@ export default function WindowsServersPage() {
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2 className="font-bold text-lg">{editingId ? "Edit Windows server" : "Add a Windows server"}</h2>
-                <p className="text-xs text-muted-foreground mt-1">Only the RDP address and profile details are saved. The gateway prompts for Windows sign-in; passwords are not stored.</p>
+                <p className="text-xs text-muted-foreground mt-1">Use the username and password your provider gave you. Other details are optional; the panel can check the host and suggest a name.</p>
               </div>
               <Button type="button" variant="ghost" size="icon" onClick={closeForm} aria-label="Close form"><X className="w-4 h-4" /></Button>
             </div>
             <form onSubmit={saveProfile} className="space-y-5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="space-y-1.5 text-xs text-muted-foreground">Profile name
-                  <Input required maxLength={191} className={fieldClass} placeholder="production-windows-01" value={draft.name} onChange={(event) => setField("name", event.target.value)} />
+                <label className="space-y-1.5 text-xs text-muted-foreground sm:col-span-2">
+                  Hostname or IP address
+                  <div className="flex gap-2">
+                    <Input
+                      required
+                      maxLength={255}
+                      spellCheck={false}
+                      autoCapitalize="none"
+                      title="Enter a hostname, IPv4 address, or IPv6 address"
+                      className={`${fieldClass} font-mono`}
+                      placeholder="win.example.com or 203.0.113.12"
+                      value={draft.host}
+                      onChange={(event) => {
+                        setField("host", event.target.value);
+                        setDetection(null);
+                        setDetectError("");
+                      }}
+                    />
+                    <Button type="button" variant="outline" className="shrink-0 gap-1.5" disabled={detecting} onClick={() => void detectHost()}>
+                      {detecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Radar className="w-4 h-4" />}
+                      {detecting ? "Checking…" : "Check host"}
+                    </Button>
+                  </div>
                 </label>
-                <label className="space-y-1.5 text-xs text-muted-foreground">Hostname or IP
-                  <Input required maxLength={255} spellCheck={false} autoCapitalize="none" title="Enter a hostname, IPv4 address, or IPv6 address" className={`${fieldClass} font-mono`} placeholder="win.example.com or 203.0.113.12" value={draft.host} onChange={(event) => setField("host", event.target.value)} />
+                <label className="space-y-1.5 text-xs text-muted-foreground">
+                  Username
+                  <Input maxLength={191} autoComplete="off" className={`${fieldClass} font-mono`} placeholder="Administrator" value={draft.username} onChange={(event) => setField("username", event.target.value)} />
                 </label>
-                <label className="space-y-1.5 text-xs text-muted-foreground">RDP port
-                  <Input required type="number" min={1} max={65535} className={`${fieldClass} font-mono`} value={draft.port} onChange={(event) => setField("port", Number(event.target.value))} />
+                <label className="space-y-1.5 text-xs text-muted-foreground">
+                  Password
+                  <Input
+                    type="password"
+                    maxLength={512}
+                    autoComplete="new-password"
+                    className={`${fieldClass} font-mono`}
+                    placeholder={editingId ? "Leave blank to keep the saved password" : "Windows password"}
+                    value={draft.password}
+                    onChange={(event) => { setField("password", event.target.value); setClearPassword(false); }}
+                  />
                 </label>
-                <label className="space-y-1.5 text-xs text-muted-foreground">Username <span className="opacity-60">(optional)</span>
-                  <Input maxLength={191} autoComplete="off" className={`${fieldClass} font-mono`} placeholder="DOMAIN\username" value={draft.username ?? ""} onChange={(event) => setField("username", event.target.value)} />
+                <label className="space-y-1.5 text-xs text-muted-foreground">
+                  Profile name <span className="opacity-60">(optional)</span>
+                  <Input maxLength={191} className={fieldClass} placeholder="Auto-named from the host" value={draft.name} onChange={(event) => setField("name", event.target.value)} />
                 </label>
-                <label className="space-y-1.5 text-xs text-muted-foreground">Windows version
-                  <Input maxLength={191} className={fieldClass} placeholder="Windows Server 2022" value={draft.windowsVersion ?? ""} onChange={(event) => setField("windowsVersion", event.target.value)} />
-                </label>
-                <label className="space-y-1.5 text-xs text-muted-foreground">Edition
-                  <Input maxLength={191} className={fieldClass} placeholder="Datacenter" value={draft.edition ?? ""} onChange={(event) => setField("edition", event.target.value)} />
-                </label>
-                <label className="space-y-1.5 text-xs text-muted-foreground">Build
-                  <Input maxLength={100} className={fieldClass} placeholder="20348" value={draft.build ?? ""} onChange={(event) => setField("build", event.target.value)} />
-                </label>
-                <label className="space-y-1.5 text-xs text-muted-foreground">Computer name
-                  <Input maxLength={191} className={fieldClass} placeholder="WIN-PROD-01" value={draft.machineName ?? ""} onChange={(event) => setField("machineName", event.target.value)} />
-                </label>
-                <label className="space-y-1.5 text-xs text-muted-foreground sm:col-span-2">Purpose / role
-                  <Input maxLength={191} className={fieldClass} placeholder="Database, application server, domain controller…" value={draft.role ?? ""} onChange={(event) => setField("role", event.target.value)} />
+                <label className="space-y-1.5 text-xs text-muted-foreground">
+                  RDP port
+                  <Input required type="number" min={1} max={65535} className={`${fieldClass} font-mono`} value={draft.port} onChange={(event) => { setField("port", Number(event.target.value)); setDetection(null); }} />
                 </label>
               </div>
-              <label className="block space-y-1.5 text-xs text-muted-foreground">Notes
-                <Textarea maxLength={4000} className={`${fieldClass} min-h-20`} placeholder="Owner, environment, maintenance details…" value={draft.notes ?? ""} onChange={(event) => setField("notes", event.target.value)} />
-              </label>
+
+              {editingId && servers.find((server) => server.id === editingId)?.hasPassword && (
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={clearPassword}
+                    onChange={(event) => {
+                      setClearPassword(event.target.checked);
+                      if (event.target.checked) setField("password", "");
+                    }}
+                  />
+                  Remove the saved password (the gateway will prompt for credentials)
+                </label>
+              )}
+
+              {(detecting || detection || detectError) && (
+                <div className="rounded-lg border border-white/10 bg-black/30 p-3 text-xs">
+                  {detecting ? (
+                    <span className="flex items-center gap-2 text-muted-foreground"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Checking DNS and RDP reachability…</span>
+                  ) : detectError ? (
+                    <span className="text-red-300">{detectError}</span>
+                  ) : detection && (
+                    <div className="space-y-1.5">
+                      <div className={`flex items-center gap-2 font-semibold ${detection.reachable ? "text-emerald-300" : "text-amber-200"}`}>
+                        {detection.reachable ? <CheckCircle2 className="w-4 h-4" /> : <Radar className="w-4 h-4" />}
+                        {detection.reachable ? `RDP port ${detection.port} is reachable` : `RDP port ${detection.port} is not reachable yet`}
+                      </div>
+                      <div className="text-muted-foreground">
+                        {detection.addresses.length > 0 ? `Resolves to ${detection.addresses.join(", ")}` : "Hostname did not resolve."}
+                        {detection.reverseDns ? ` · Reverse DNS: ${detection.reverseDns}` : ""}
+                        {detection.certificateName ? ` · Certificate: ${detection.certificateName}` : ""}
+                      </div>
+                      {detection.warning && <div className="text-amber-100/70">{detection.warning}</div>}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <details className="rounded-lg border border-white/10 bg-white/[0.015] p-3">
+                <summary className="cursor-pointer text-xs font-semibold text-muted-foreground">Optional server details</summary>
+                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <label className="space-y-1.5 text-xs text-muted-foreground">Windows version
+                    <Input maxLength={191} className={fieldClass} placeholder="Windows Server 2022" value={draft.windowsVersion} onChange={(event) => setField("windowsVersion", event.target.value)} />
+                  </label>
+                  <label className="space-y-1.5 text-xs text-muted-foreground">Edition
+                    <Input maxLength={191} className={fieldClass} placeholder="Datacenter" value={draft.edition} onChange={(event) => setField("edition", event.target.value)} />
+                  </label>
+                  <label className="space-y-1.5 text-xs text-muted-foreground">Build
+                    <Input maxLength={100} className={fieldClass} placeholder="20348" value={draft.build} onChange={(event) => setField("build", event.target.value)} />
+                  </label>
+                  <label className="space-y-1.5 text-xs text-muted-foreground">Computer name
+                    <Input maxLength={191} className={fieldClass} placeholder="WIN-PROD-01" value={draft.machineName} onChange={(event) => setField("machineName", event.target.value)} />
+                  </label>
+                  <label className="space-y-1.5 text-xs text-muted-foreground sm:col-span-2">Purpose / role
+                    <Input maxLength={191} className={fieldClass} placeholder="Database, application server, domain controller…" value={draft.role} onChange={(event) => setField("role", event.target.value)} />
+                  </label>
+                  <label className="block space-y-1.5 text-xs text-muted-foreground sm:col-span-2">Notes
+                    <Textarea maxLength={4000} className={`${fieldClass} min-h-20`} placeholder="Owner, environment, maintenance details…" value={draft.notes} onChange={(event) => setField("notes", event.target.value)} />
+                  </label>
+                </div>
+              </details>
+
               <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
                 <Button type="button" variant="outline" onClick={closeForm}>Cancel</Button>
                 <Button type="submit" disabled={saving} className="gap-2" style={{ background: "linear-gradient(135deg,#ff5a1f,#ffd1c2)", color: "#0b0b0c" }}>
@@ -384,7 +539,7 @@ export default function WindowsServersPage() {
           <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.015] p-8 sm:p-12 text-center">
             <Monitor className="w-10 h-10 mx-auto mb-3 text-[#ff5a1f]" />
             <h3 className="font-semibold">No Windows servers yet</h3>
-            <p className="text-sm text-muted-foreground mt-1 mb-5">Add an RDP profile to open a live Windows desktop in your browser.</p>
+            <p className="text-sm text-muted-foreground mt-1 mb-5">Add the IP, username, and password from your provider to open a live Windows desktop.</p>
             {!showForm && <Button onClick={openNewForm} className="gap-2"><Plus className="w-4 h-4" /> Add your first Windows server</Button>}
           </div>
         ) : visibleServers.length === 0 ? (
@@ -406,6 +561,11 @@ export default function WindowsServersPage() {
                     <h2 className="font-bold truncate">{server.name}</h2>
                     <p className="text-xs text-muted-foreground font-mono mt-1 break-all">{server.host}:{server.port}{server.username ? ` · ${server.username}` : ""}</p>
                   </div>
+                  {server.hasPassword && (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                      <KeyRound className="h-3 w-3" /> Credentials saved
+                    </span>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
                   {[
@@ -455,7 +615,9 @@ export default function WindowsServersPage() {
               {desktopServer ? `${desktopServer.name} · Windows desktop` : "Windows desktop"}
             </DialogTitle>
             <DialogDescription>
-              Enter credentials in the remote desktop sign-in prompt. This panel does not store them.
+              {desktopServer?.hasPassword
+                ? "Signing in with the saved Windows credentials for this server."
+                : "Enter credentials in the remote desktop sign-in prompt. No password is saved for this server."}
             </DialogDescription>
           </DialogHeader>
           {desktopLoading && <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">Preparing a secure desktop session…</div>}

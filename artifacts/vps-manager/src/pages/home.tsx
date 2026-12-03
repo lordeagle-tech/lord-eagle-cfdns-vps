@@ -136,6 +136,9 @@ export default function HomePage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [pm2Processes, setPm2Processes] = useState<Pm2Process[]>([]);
   const [pm2Available, setPm2Available] = useState(false);
+  const [pm2Installed, setPm2Installed] = useState(false);
+  const [pm2Context, setPm2Context] = useState<"root-bridge" | "service-user" | "custom">("service-user");
+  const [pm2Error, setPm2Error] = useState<string | null>(null);
   const [pm2Loading, setPm2Loading] = useState(true);
   const [gitRepos, setGitRepos] = useState<{ path: string; branch: string; remote: string; lastCommit: string; dirty: boolean }[]>([]);
   const [gitLoading, setGitLoading] = useState(true);
@@ -164,9 +167,18 @@ export default function HomePage() {
     try {
       const res = await fetch("/api/system/pm2", { headers: authHeaders });
       if (res.ok) {
-        const data = await res.json() as { available: boolean; processes: Pm2Process[] };
+        const data = await res.json() as {
+          available: boolean;
+          installed: boolean;
+          context: "root-bridge" | "service-user" | "custom";
+          error: string | null;
+          processes: Pm2Process[];
+        };
         setPm2Available(data.available);
-        setPm2Processes(data.processes);
+        setPm2Installed(data.installed ?? true);
+        setPm2Context(data.context ?? "service-user");
+        setPm2Error(data.error ?? null);
+        setPm2Processes(data.processes ?? []);
       }
     } catch { /* ignore */ }
     setPm2Loading(false);
@@ -664,26 +676,48 @@ export default function HomePage() {
             <div className="space-y-2">
               {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-14 rounded-xl" />)}
             </div>
-          ) : !pm2Available ? (
+          ) : !pm2Installed ? (
             <div className="rounded-xl p-5 flex items-center gap-3"
               style={{ background: "#15181b", border: "1px solid rgba(230,173,104,.15)" }}>
               <AlertCircle className="w-5 h-5 flex-shrink-0 text-muted-foreground/50" />
               <div>
-                <p className="text-sm text-muted-foreground">PM2 is not installed or not running on this server.</p>
+                <p className="text-sm text-muted-foreground">PM2 is not installed or not accessible to this service.</p>
                 <p className="text-xs text-muted-foreground/60 mt-0.5">
                   Install PM2 with{" "}
                   <code className="font-mono px-1 py-0.5 rounded"
                     style={{ background: "rgba(230,173,104,.12)", color: "#ffb89f" }}>
                     npm install -g pm2
                   </code>
+                  , or configure <code className="font-mono text-xs">CFDNS_PM2_COMMAND</code> for the app service.
                 </p>
+              </div>
+            </div>
+          ) : pm2Error ? (
+            <div className="rounded-xl p-5 flex items-center gap-3"
+              style={{ background: "#15181b", border: "1px solid rgba(230,173,104,.15)" }}>
+              <AlertCircle className="w-5 h-5 flex-shrink-0 text-amber-200/60" />
+              <div>
+                <p className="text-sm text-muted-foreground">PM2 is installed but its process list could not be read.</p>
+                <p className="text-xs text-muted-foreground/60 mt-0.5">{pm2Error}</p>
               </div>
             </div>
           ) : pm2Processes.length === 0 ? (
             <div className="rounded-xl p-5 flex items-center gap-3"
               style={{ background: "#15181b", border: "1px solid rgba(230,173,104,.15)" }}>
               <Layers className="w-5 h-5 flex-shrink-0 text-muted-foreground/40" />
-              <p className="text-sm text-muted-foreground">No PM2 processes running.</p>
+              <div>
+                <p className="text-sm text-muted-foreground">
+                  {pm2Context === "root-bridge"
+                    ? "No PM2 processes running for the root user."
+                    : "No PM2 processes running for the app service user."}
+                </p>
+                {pm2Context !== "root-bridge" && (
+                  <p className="text-xs text-muted-foreground/60 mt-0.5">
+                    If your services are managed by root, run{" "}
+                    <code className="font-mono text-xs">bash scripts/enable-pm2-root-access.sh</code> on the VPS to grant scoped PM2 access.
+                  </p>
+                )}
+              </div>
             </div>
           ) : (
             <>

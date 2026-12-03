@@ -1,9 +1,20 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { execSync, exec, execFileSync, spawn } from "child_process";
 import os from "os";
 import fs from "fs";
 import path from "path";
 import { parseListeningPorts } from "../lib/ports";
+import {
+  formatPm2Process,
+  isPm2Installed,
+  listPm2Processes,
+  pm2Command,
+  pm2Context,
+  pm2ProcessCwd,
+  readPm2Logs,
+  runPm2Action,
+  type Pm2RawProcess,
+} from "../lib/pm2";
 
 const router = Router();
 
@@ -120,164 +131,120 @@ router.get("/system/info", async (_req, res) => {
   }
 });
 
-router.get("/system/pm2", (_req, res) => {
-  exec("pm2 jlist 2>/dev/null", (err, stdout) => {
-    if (err || !stdout.trim()) {
-      return res.json({ available: false, processes: [] });
-    }
-    try {
-      const raw = JSON.parse(stdout) as {
-        name: string;
-        pm_id: number;
-        pid: number;
-        pm2_env?: {
-          status?: string;
-          pm_uptime?: number;
-          restart_time?: number;
-          exec_interpreter?: string;
-          pm_exec_path?: string;
-          cwd?: string;
-          node_version?: string;
-          watch?: boolean;
-        };
-        monit?: { memory?: number; cpu?: number };
-      }[];
+router.get("/system/pm2", async (_req, res) => {
+  const installed = isPm2Installed();
+  const { processes, error } = installed
+    ? await listPm2Processes()
+    : { processes: [], error: "PM2 command is not available to this service user" };
 
-      const processes = raw.map((p) => ({
-        id: p.pm_id,
-        name: p.name,
-        pid: p.pid,
-        status: p.pm2_env?.status ?? "unknown",
-        cpu: p.monit?.cpu ?? 0,
-        memory: p.monit?.memory ?? 0,
-        uptime: p.pm2_env?.pm_uptime ?? 0,
-        restarts: p.pm2_env?.restart_time ?? 0,
-        interpreter: p.pm2_env?.exec_interpreter ?? "node",
-        script: p.pm2_env?.pm_exec_path ?? "",
-        cwd: p.pm2_env?.cwd ?? "",
-        watch: p.pm2_env?.watch ?? false,
-        nodeVersion: p.pm2_env?.node_version ?? "",
-      }));
-
-      res.json({ available: true, processes });
-    } catch {
-      res.json({ available: false, processes: [] });
-    }
+  res.setHeader("Cache-Control", "no-store");
+  res.json({
+    available: installed && !error,
+    installed,
+    context: pm2Context(),
+    command: pm2Command(),
+    home: process.env.PM2_HOME ?? null,
+    error,
+    processes: processes.map(formatPm2Process),
   });
 });
 
-router.get("/system/pm2/by-cwd", (req, res) => {
+router.get("/system/pm2/by-cwd", async (req, res) => {
   const cwd = req.query.path as string;
   if (!cwd) return res.status(400).json({ error: "path required" });
-  exec("pm2 jlist 2>/dev/null", (err, stdout) => {
-    if (err || !stdout.trim()) return res.json({ process: null });
-    try {
-      const raw = JSON.parse(stdout) as { name: string; pm_id: number; pm2_env?: Record<string, unknown> }[];
-      const proc = raw.find((p) => (p.pm2_env as Record<string, unknown>)?.pm_cwd === cwd);
-      if (!proc) return res.json({ process: null });
-      const env = (proc.pm2_env ?? {}) as Record<string, unknown>;
-      res.json({
-        process: {
-          name: proc.name,
-          id: proc.pm_id,
-          out: (env.pm_out_log_path as string) || null,
-          err: (env.pm_err_log_path as string) || null,
-          cwd: (env.pm_cwd as string) || null,
-        },
-      });
-    } catch {
-      res.json({ process: null });
-    }
+  const { processes, error } = await listPm2Processes();
+  if (error) return res.json({ process: null });
+  const proc = processes.find((p) => pm2ProcessCwd(p) === cwd);
+  if (!proc) return res.json({ process: null });
+  const env = (proc.pm2_env ?? {}) as Record<string, unknown>;
+  res.json({
+    process: {
+      name: proc.name,
+      id: proc.pm_id,
+      out: (env.pm_out_log_path as string) || null,
+      err: (env.pm_err_log_path as string) || null,
+      cwd: (env.pm_cwd as string) || (env.cwd as string) || null,
+    },
   });
 });
 
-router.get("/system/pm2/:name", (req, res) => {
-  exec("pm2 jlist 2>/dev/null", (err, stdout) => {
-    if (err || !stdout.trim()) return res.status(503).json({ error: "PM2 not available" });
-    try {
-      const raw = JSON.parse(stdout) as { name: string; pm_id: number; pid: number; pm2_env?: Record<string, unknown>; monit?: { memory?: number; cpu?: number } }[];
-      const proc = raw.find((p) => p.name === req.params.name || String(p.pm_id) === req.params.name);
-      if (!proc) return res.status(404).json({ error: "Process not found" });
-      const env = (proc.pm2_env ?? {}) as Record<string, unknown>;
-      res.json({
-        id: proc.pm_id,
-        name: proc.name,
-        pid: proc.pid,
-        status: (env.status as string) ?? "unknown",
-        cpu: proc.monit?.cpu ?? 0,
-        memory: proc.monit?.memory ?? 0,
-        uptime: (env.pm_uptime as number) ?? 0,
-        restarts: (env.restart_time as number) ?? 0,
-        interpreter: (env.exec_interpreter as string) ?? "node",
-        script: (env.pm_exec_path as string) ?? "",
-        cwd: (env.cwd as string) ?? "",
-        watch: (env.watch as boolean) ?? false,
-        nodeVersion: (env.node_version as string) ?? "",
-        logFile: (env.pm_out_log_path as string) ?? "",
-        errorFile: (env.pm_err_log_path as string) ?? "",
-        execMode: (env.exec_mode as string) ?? "fork",
-        createdAt: (env.created_at as number) ?? 0,
-      });
-    } catch {
-      res.status(500).json({ error: "Failed to parse PM2 data" });
-    }
+router.get("/system/pm2/:name", async (req, res) => {
+  const { processes, error } = await listPm2Processes();
+  if (error) return res.status(503).json({ error });
+  const proc = processes.find((p) => p.name === req.params.name || String(p.pm_id) === req.params.name);
+  if (!proc) return res.status(404).json({ error: "Process not found" });
+  const env = (proc.pm2_env ?? {}) as Record<string, unknown>;
+  res.json({
+    id: proc.pm_id,
+    name: proc.name,
+    pid: proc.pid,
+    status: (env.status as string) ?? "unknown",
+    cpu: proc.monit?.cpu ?? 0,
+    memory: proc.monit?.memory ?? 0,
+    uptime: (env.pm_uptime as number) ?? 0,
+    restarts: (env.restart_time as number) ?? 0,
+    interpreter: (env.exec_interpreter as string) ?? "node",
+    script: (env.pm_exec_path as string) ?? "",
+    cwd: pm2ProcessCwd(proc),
+    watch: (env.watch as boolean) ?? false,
+    nodeVersion: (env.node_version as string) ?? "",
+    logFile: (env.pm_out_log_path as string) ?? "",
+    errorFile: (env.pm_err_log_path as string) ?? "",
+    execMode: (env.exec_mode as string) ?? "fork",
+    createdAt: (env.created_at as number) ?? 0,
   });
 });
 
-router.get("/system/pm2/:name/logs", (req, res) => {
-  exec("pm2 jlist 2>/dev/null", (err, stdout) => {
-    if (err || !stdout.trim()) return res.status(503).json({ error: "PM2 not available" });
+router.get("/system/pm2/:name/logs", async (req, res) => {
+  const requestedLines = Number.parseInt(String(req.query.lines ?? "100"), 10);
+  const lines = Number.isFinite(requestedLines) ? Math.max(25, Math.min(requestedLines, 500)) : 100;
+
+  // Root-owned PM2 logs usually live under a directory the service user cannot read.
+  if (pm2Context() === "root-bridge") {
+    const { logs, error } = await readPm2Logs(req.params.name, lines);
+    if (error || !logs) return res.status(500).json({ error: error ?? "Failed to read PM2 logs" });
+    return res.json(logs);
+  }
+
+  const { processes, error } = await listPm2Processes();
+  if (error) return res.status(503).json({ error });
+  const proc = processes.find((p) => p.name === req.params.name || String(p.pm_id) === req.params.name);
+  if (!proc) return res.status(404).json({ error: "Process not found" });
+  const env = (proc.pm2_env ?? {}) as Record<string, unknown>;
+  const outLog = (env.pm_out_log_path as string) ?? "";
+  const errLog = (env.pm_err_log_path as string) ?? "";
+  const readLog = (file: string): string[] => {
+    if (!file || !fs.existsSync(file)) return [];
     try {
-      const raw = JSON.parse(stdout) as { name: string; pm_id: number; pm2_env?: Record<string, unknown> }[];
-      const proc = raw.find((p) => p.name === req.params.name || String(p.pm_id) === req.params.name);
-      if (!proc) return res.status(404).json({ error: "Process not found" });
-      const env = (proc.pm2_env ?? {}) as Record<string, unknown>;
-      const outLog = (env.pm_out_log_path as string) ?? "";
-      const errLog = (env.pm_err_log_path as string) ?? "";
-      const requestedLines = Number.parseInt(String(req.query.lines ?? "100"), 10);
-      const lines = Number.isFinite(requestedLines) ? Math.max(25, Math.min(requestedLines, 500)) : 100;
-      const readLog = (file: string): string[] => {
-        if (!file || !fs.existsSync(file)) return [];
-        try {
-          return execFileSync("tail", ["-n", String(lines), "--", file], { timeout: 3000, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
-            .split("\n").filter(Boolean);
-        } catch { return []; }
-      };
-      res.json({ stdout: readLog(outLog), stderr: readLog(errLog), outFile: outLog, errFile: errLog });
-    } catch {
-      res.status(500).json({ error: "Failed to read logs" });
-    }
-  });
+      return execFileSync("tail", ["-n", String(lines), "--", file], { timeout: 3000, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+        .split("\n").filter(Boolean);
+    } catch { return []; }
+  };
+  res.json({ stdout: readLog(outLog), stderr: readLog(errLog), outFile: outLog, errFile: errLog });
 });
 
-router.post("/system/pm2/:name/restart", (req, res) => {
+async function pm2Action(res: Response, action: "start" | "stop" | "restart" | "flush" | "delete", name: string) {
+  const result = await runPm2Action(action, name);
+  if (!result.ok) return res.status(500).json({ error: result.error ?? "Process operation failed" });
+  res.json({ ok: true, output: [result.stdout, result.stderr].filter(Boolean).join("\n").trim() });
+}
+
+router.post("/system/pm2/:name/restart", async (req, res) => {
   const name = req.params.name;
-  exec(`pm2 flush "${name}" 2>&1 && pm2 restart "${name}" 2>&1`, { timeout: 20000 }, (err, stdout) => {
-    if (err) return res.status(500).json({ error: "Process operation failed" });
-    res.json({ ok: true, output: stdout.trim() });
-  });
+  const flush = await runPm2Action("flush", name, 20000);
+  const restart = await runPm2Action("restart", name, 20000);
+  if (!restart.ok) return res.status(500).json({ error: restart.error ?? "Process operation failed" });
+  const output = [flush.stdout, flush.stderr, restart.stdout, restart.stderr].filter(Boolean).join("\n").trim();
+  res.json({ ok: true, output });
 });
 
-router.post("/system/pm2/:name/stop", (req, res) => {
-  exec(`pm2 stop "${req.params.name}" 2>&1`, { timeout: 10000 }, (err, stdout) => {
-    if (err) return res.status(500).json({ error: "Process operation failed" });
-    res.json({ ok: true, output: stdout.trim() });
-  });
-});
+router.post("/system/pm2/:name/stop", (req, res) => pm2Action(res, "stop", req.params.name));
 
-router.post("/system/pm2/:name/start", (req, res) => {
-  exec(`pm2 start "${req.params.name}" 2>&1`, { timeout: 10000 }, (err, stdout) => {
-    if (err) return res.status(500).json({ error: "Process operation failed" });
-    res.json({ ok: true, output: stdout.trim() });
-  });
-});
+router.post("/system/pm2/:name/start", (req, res) => pm2Action(res, "start", req.params.name));
 
-router.post("/system/pm2/:name/flush", (req, res) => {
-  exec(`pm2 flush "${req.params.name}" 2>&1`, { timeout: 10000 }, (err, stdout) => {
-    if (err) return res.status(500).json({ error: "Process operation failed" });
-    res.json({ ok: true, output: stdout.trim() });
-  });
-});
+router.post("/system/pm2/:name/flush", (req, res) => pm2Action(res, "flush", req.params.name));
+
+router.post("/system/pm2/:name/delete", (req, res) => pm2Action(res, "delete", req.params.name));
 
 router.post("/system/pm2/:name/rebuild-restart", (req, res) => {
   const name = req.params.name;
@@ -294,40 +261,42 @@ router.post("/system/pm2/:name/rebuild-restart", (req, res) => {
     }
   };
 
-  exec("pm2 jlist 2>/dev/null", { timeout: 8000 }, (err, stdout) => {
-    if (err || !stdout.trim()) {
-      send("error", { message: "PM2 not available" });
-      return res.end();
+  void (async () => {
+    const { processes, error } = await listPm2Processes();
+    if (error) {
+      send("error", { message: error });
+      res.end();
+      return;
     }
-    let raw: { name: string; pm2_env?: Record<string, unknown> }[];
-    try { raw = JSON.parse(stdout); } catch {
-      send("error", { message: "Failed to parse PM2 data" });
-      return res.end();
-    }
-    const proc = raw.find((p) => p.name === name);
+    const proc: Pm2RawProcess | undefined = processes.find((p) => p.name === name);
     if (!proc) {
       send("error", { message: `Process "${name}" not found` });
-      return res.end();
+      res.end();
+      return;
     }
-    const cwd = (proc.pm2_env?.pm_cwd as string) || (proc.pm2_env?.cwd as string) || "";
+    const cwd = pm2ProcessCwd(proc);
     if (!cwd) {
       send("error", { message: "Cannot determine process working directory" });
-      return res.end();
+      res.end();
+      return;
     }
     const pkgPath = path.join(cwd, "package.json");
     if (!fs.existsSync(pkgPath)) {
       send("error", { message: `No package.json found in ${cwd}` });
-      return res.end();
+      res.end();
+      return;
     }
     let pkg: { scripts?: Record<string, string> };
     try { pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")); } catch {
       send("error", { message: "Failed to read package.json" });
-      return res.end();
+      res.end();
+      return;
     }
     const buildScript = pkg.scripts?.build;
     if (!buildScript) {
       send("error", { message: "No \"build\" script found in package.json" });
-      return res.end();
+      res.end();
+      return;
     }
     // Detect package manager
     const pm = fs.existsSync(path.join(cwd, "pnpm-lock.yaml")) ? "pnpm"
@@ -346,26 +315,27 @@ router.post("/system/pm2/:name/rebuild-restart", (req, res) => {
     child.stderr.on("data", (chunk: Buffer) => {
       send("output", { text: chunk.toString() });
     });
-    child.on("close", (code) => {
-      if (code !== 0) {
-        send("error", { message: `Build exited with code ${code}` });
-        return res.end();
-      }
-      send("info", { message: "Build complete. Flushing logs and restarting…" });
-      exec(`pm2 flush "${name}" 2>&1 && pm2 restart "${name}" 2>&1`, { timeout: 20000 }, (restartErr, restartOut) => {
-        if (restartErr) {
-          send("error", { message: `Restart failed: ${restartErr.message}` });
-        } else {
-          send("done", { ok: true, output: restartOut.trim() });
-        }
-        res.end();
-      });
-    });
     req.on("close", () => { try { child.kill(); } catch { /* ignore */ } });
-  });
+
+    const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
+    if (code !== 0) {
+      send("error", { message: `Build exited with code ${code}` });
+      res.end();
+      return;
+    }
+    send("info", { message: "Build complete. Flushing logs and restarting…" });
+    const flush = await runPm2Action("flush", name, 20000);
+    const restart = await runPm2Action("restart", name, 20000);
+    if (!restart.ok) {
+      send("error", { message: `Restart failed: ${restart.error ?? "unknown error"}` });
+    } else {
+      send("done", { ok: true, output: [flush.stdout, flush.stderr, restart.stdout, restart.stderr].filter(Boolean).join("\n").trim() });
+    }
+    res.end();
+  })();
 });
 
-router.get("/system/git", (_req, res) => {
+router.get("/system/git", async (_req, res) => {
   try {
     const searchRoots = ["/root", "/home", "/var/www", "/opt"];
     const repos: { path: string; branch: string; remote: string; lastCommit: string; dirty: boolean }[] = [];
@@ -384,13 +354,11 @@ router.get("/system/git", (_req, res) => {
     };
 
     const pm2CWDs: string[] = [];
-    try {
-      const pm2Out = execSync("pm2 jlist 2>/dev/null", { timeout: 5000, encoding: "utf8" });
-      if (pm2Out.trim()) {
-        (JSON.parse(pm2Out) as { pm2_env?: { cwd?: string } }[])
-          .forEach((p) => { if (p.pm2_env?.cwd) pm2CWDs.push(p.pm2_env.cwd); });
-      }
-    } catch { /* pm2 not available */ }
+    const pm2List = await listPm2Processes(5000);
+    pm2List.processes.forEach((p) => {
+      const cwd = pm2ProcessCwd(p);
+      if (cwd) pm2CWDs.push(cwd);
+    });
 
     [...searchRoots, ...pm2CWDs].forEach((base) => {
       if (!fs.existsSync(base)) return;

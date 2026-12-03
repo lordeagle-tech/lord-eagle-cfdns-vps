@@ -38,3 +38,21 @@ test("rejects malformed Guacamole signing keys", () => {
     /32 hexadecimal characters/,
   );
 });
+
+test("passes saved Windows credentials and accepts self-signed RDP certificates", () => {
+  const secret = "0123456789abcdef0123456789abcdef";
+  const data = createGuacamoleAuthData(
+    { name: "test-windows", host: "203.0.113.12", port: 3389, username: "CORP\\Administrator", password: "s3cret" },
+    42,
+    secret,
+  );
+  const decipher = createDecipheriv("aes-128-cbc", Buffer.from(secret, "hex"), Buffer.alloc(16));
+  const plaintext = Buffer.concat([decipher.update(Buffer.from(data, "base64")), decipher.final()]);
+  const payload = JSON.parse(plaintext.subarray(32).toString("utf8"));
+  const parameters = payload.connections["test-windows"].parameters;
+
+  assert.equal(parameters.username, "Administrator");
+  assert.equal(parameters.domain, "CORP");
+  assert.equal(parameters.password, "s3cret");
+  assert.equal(parameters["ignore-cert"], "true");
+});

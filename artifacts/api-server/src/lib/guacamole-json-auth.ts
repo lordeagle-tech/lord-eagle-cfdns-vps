@@ -4,7 +4,16 @@ type RdpConnection = {
   name: string;
   host: string;
   port: number;
+  username?: string | null;
+  password?: string | null;
 };
+
+function splitDomain(username: string | null | undefined): { username?: string; domain?: string } {
+  if (!username) return {};
+  const separator = username.indexOf("\\");
+  if (separator > 0) return { domain: username.slice(0, separator), username: username.slice(separator + 1) };
+  return { username };
+}
 
 export function createGuacamoleAuthData(
   connection: RdpConnection,
@@ -17,6 +26,25 @@ export function createGuacamoleAuthData(
   }
 
   const key = Buffer.from(secretHex, "hex");
+  const credentials = splitDomain(connection.username);
+  const parameters: Record<string, string> = {
+    hostname: connection.host,
+    port: String(connection.port),
+    security: "nla",
+    // Self-signed certificates are common on standalone Windows servers.
+    "ignore-cert": "true",
+    "enable-drive": "false",
+    "enable-printing": "false",
+    "enable-audio": "false",
+    "enable-wallpaper": "false",
+    "enable-theming": "false",
+    "enable-font-smoothing": "true",
+    "color-depth": "24",
+  };
+  if (credentials.username) parameters.username = credentials.username;
+  if (credentials.domain) parameters.domain = credentials.domain;
+  if (connection.password) parameters.password = connection.password;
+
   const json = Buffer.from(JSON.stringify({
     username: `cfdns-${ownerId}`,
     expires: now + 10 * 60_000,
@@ -24,18 +52,7 @@ export function createGuacamoleAuthData(
     connections: {
       [connection.name]: {
         protocol: "rdp",
-        parameters: {
-          hostname: connection.host,
-          port: String(connection.port),
-          security: "nla",
-          "enable-drive": "false",
-          "enable-printing": "false",
-          "enable-audio": "false",
-          "enable-wallpaper": "false",
-          "enable-theming": "false",
-          "enable-font-smoothing": "true",
-          "color-depth": "24",
-        },
+        parameters,
       },
     },
   }), "utf8");

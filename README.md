@@ -113,7 +113,7 @@ The API runs on the configured server port and the Vite frontend runs on its dev
 
 ### Browser-based Windows desktop
 
-The **Windows Servers** page can open a full interactive RDP session in the browser through Apache Guacamole. The app creates a short-lived, signed connection ticket for the selected saved profile. Guacamole prompts for Windows credentials; the app does not collect or store the RDP password. The Windows session has the permissions of the Windows account you sign in with.
+The **Windows Servers** page can open a full interactive RDP session in the browser through Apache Guacamole. The app creates a short-lived, signed connection ticket for the selected saved profile. Add only the hostname or IP address, the Windows username, and the password from your provider; the password is encrypted with `APP_ENCRYPTION_KEY` before storage and is never returned by the API. Other profile details (name, RDP port, Windows version, edition, build, computer name, role, notes) are optional. Use **Check host** to verify DNS resolution and TCP reachability and to suggest a profile name. The gateway signs in with the saved credentials, and self-signed RDP certificates are accepted for the connection. The Windows session has the permissions of the Windows account you save.
 
 For local development, install Docker Engine with Docker Compose, generate a 128-bit hexadecimal key, and put that same key in `.env` as `GUACAMOLE_JSON_SECRET_KEY`:
 
@@ -171,6 +171,28 @@ sudo bash scripts/install-self-hosted.sh
 ```
 
 The installer prompts for the domain and certificate email, installs Node.js, MariaDB, Nginx, OpenSSH client and a Let's Encrypt certificate, builds the app, creates a local database, and generates a random admin login key and encryption key. It also creates a dedicated Ed25519 GitHub SSH key on the VPS and retrieves GitHub's SSH host keys through the HTTPS GitHub metadata API for strict host verification. The GitHub private key stays in `/var/lib/cfdns-manager/ssh/` with service-account-only permissions; the GitHub key setup API exposes only its public half. It binds the API to `127.0.0.1:3000` behind Nginx/TLS and runs it as the unprivileged `cfdns` service account. The initial login key is shown once and saved in `/root/cfdns-manager-credentials.txt` with root-only permissions. Keep it in a password manager, then remove that file.
+
+#### Root-owned PM2 processes
+
+The panel service runs as the unprivileged `cfdns` account, so a plain `pm2 jlist` only sees PM2 processes started by that same account. If your applications run as root (`sudo pm2 ...`), the dashboard can show **No PM2 processes running** even though root has services. Grant scoped access with:
+
+```bash
+sudo bash scripts/enable-pm2-root-access.sh
+```
+
+The script installs `/usr/local/sbin/cfdns-pm2`, a root-owned bridge that accepts only `jlist`, `logs`, `start`, `stop`, `restart`, `flush`, and `delete` on processes that already exist in root's PM2 daemon. It adds a `NOPASSWD` sudoers rule for that bridge only and sets `CFDNS_PM2_COMMAND` in `/etc/cfdns-manager.env`. On a systemd install it also allows the service to access `/root/.pm2` and disables `NoNewPrivileges`/`ProtectHome` so `sudo` can run. `delete` only removes the process from PM2 management; it does not remove the app's files or logs. If root's PM2 daemon uses a different home, pass it as the first argument:
+
+```bash
+sudo bash scripts/enable-pm2-root-access.sh /path/to/.pm2
+```
+
+Verify the bridge before using the dashboard:
+
+```bash
+sudo -u cfdns sudo -n /usr/local/sbin/cfdns-pm2 jlist
+```
+
+This grants the web panel control over root-owned services, so keep panel administrator access tightly restricted and review the generated sudoers rule. The bridge does not allow arbitrary `pm2 start <script>` commands.
 
 To connect that VPS to GitHub, sign in to the deployed panel and open **Developer Hub → VPS → GitHub Connection**. Copy the displayed public key, enter the target repository as `owner/repository`, then open its GitHub **Settings → Deploy keys** page and add the key. Keep the deploy key read-only unless this VPS must push to that repository. Return to the panel and run the test; it verifies both SSH authentication and read access to the selected repository. The GitHub key setup API returns only the public key; authorized local terminal commands run as the same service account and should be available only to trusted admins. On an existing manual installation, configure `CFDNS_ENABLE_GITHUB_SSH=true`, `GITHUB_SSH_KEY_PATH`, and `GITHUB_SSH_KNOWN_HOSTS`, ensure the service can write the configured key directory, and restart it before using the panel's generate-key fallback.
 

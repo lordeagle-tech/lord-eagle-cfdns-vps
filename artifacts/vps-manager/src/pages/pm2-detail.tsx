@@ -82,6 +82,7 @@ export default function Pm2DetailPage() {
   const [logs, setLogs] = useState<Logs | null>(null);
   const [loading, setLoading] = useState(true);
   const [logsLoading, setLogsLoading] = useState(true);
+  const [logsError, setLogsError] = useState<string | null>(null);
   const [acting, setActing] = useState<string | null>(null);
   const [logTab, setLogTab] = useState<LogTab>("combined");
   const [autoRefresh, setAutoRefresh] = useState(true);
@@ -114,8 +115,16 @@ export default function Pm2DetailPage() {
   const fetchLogs = useCallback(async () => {
     try {
       const res = await fetch(`/api/system/pm2/${encodeURIComponent(name)}/logs?lines=${logLineLimit}`, { headers });
-      if (res.ok) setLogs(await res.json());
-    } catch { /* ignore */ }
+      if (res.ok) {
+        setLogs(await res.json());
+        setLogsError(null);
+      } else {
+        const body = await res.json().catch(() => null) as { error?: string } | null;
+        setLogsError(body?.error ?? "Could not read process logs");
+      }
+    } catch {
+      setLogsError("Could not reach the PM2 log endpoint");
+    }
     setLogsLoading(false);
   }, [name, logLineLimit]);
 
@@ -142,7 +151,8 @@ export default function Pm2DetailPage() {
       .catch(() => {});
   }, [proc?.cwd]);
 
-  async function doAction(action: "restart" | "stop" | "start" | "flush") {
+  async function doAction(action: "restart" | "stop" | "start" | "flush" | "delete") {
+    if (action === "delete" && !window.confirm(`Delete PM2 process "${name}" from the process list?\n\nThis removes it from PM2 management but does not delete its files or logs.`)) return;
     setActing(action);
     try {
       const res = await fetch(`/api/system/pm2/${encodeURIComponent(name)}/${action}`, {
@@ -152,6 +162,11 @@ export default function Pm2DetailPage() {
       const body = await res.json();
       if (!res.ok) throw new Error(body.error || "Action failed");
       toast({ title: `${action.charAt(0).toUpperCase() + action.slice(1)} successful` });
+      if (action === "delete") {
+        setActing(null);
+        navigate("/");
+        return;
+      }
       setTimeout(() => { fetchProc(true); fetchLogs(); }, 1200);
     } catch (e) {
       toast({ title: `${action} failed`, description: (e as Error).message, variant: "destructive" });
@@ -360,6 +375,16 @@ export default function Pm2DetailPage() {
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 {acting === "flush" ? "Flushing…" : "Flush Logs"}
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => doAction("delete")}
+                disabled={!!acting}
+                variant="outline"
+                className="h-8 gap-1.5 text-xs border-red-400/30 text-red-300 hover:text-red-200"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {acting === "delete" ? "Deleting…" : "Delete"}
               </Button>
               <Button
                 size="sm"
@@ -666,8 +691,8 @@ export default function Pm2DetailPage() {
             ) : filteredLogs.length === 0 ? (
               <div className="flex min-h-[190px] flex-col items-center justify-center gap-2 px-4 text-center">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl" style={{ color: "#b58b5d", background: "rgba(230,173,104,.07)", border: "1px solid rgba(230,173,104,.12)" }}><Terminal className="h-4 w-4" /></div>
-                <div className="text-xs font-medium text-white/55">{displayedLogs.length ? "No lines match these filters" : "No output in this stream"}</div>
-                <div className="text-[10px] text-white/30">{displayedLogs.length ? "Adjust search or severity to see more output" : "New process activity will appear here automatically"}</div>
+                <div className="text-xs font-medium text-white/55">{logsError ? "Could not read process logs" : displayedLogs.length ? "No lines match these filters" : "No output in this stream"}</div>
+                <div className="max-w-xl text-[10px] text-white/30">{logsError ?? (displayedLogs.length ? "Adjust search or severity to see more output" : "New process activity will appear here automatically")}</div>
               </div>
             ) : (
               <div className="space-y-px p-2 sm:p-3">
