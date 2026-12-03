@@ -44,6 +44,55 @@ require_process() {
   fi
 }
 
+# Print the working directory recorded by PM2 for a process.
+process_cwd() {
+  "$PM2_BIN" jlist | "$NODE_BIN" -e '
+    let raw = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk) => { raw += chunk; });
+    process.stdin.on("end", () => {
+      try {
+        const start = raw.indexOf("[");
+        if (start < 0) process.exit(1);
+        const list = JSON.parse(raw.slice(start));
+        const wanted = process.argv[1];
+        const proc = list.find((p) => p && (p.name === wanted || String(p.pm_id) === wanted));
+        const env = proc && proc.pm2_env;
+        const cwd = env && (env.pm_cwd || env.cwd);
+        if (typeof cwd !== "string" || !cwd) process.exit(1);
+        process.stdout.write(cwd);
+      } catch {
+        process.exit(1);
+      }
+    });
+  ' "$1"
+}
+
+# Verify a path is one of the log files PM2 manages for an existing process.
+require_pm2_log() {
+  local file="$1"
+  "$PM2_BIN" jlist | "$NODE_BIN" -e '
+    let raw = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk) => { raw += chunk; });
+    process.stdin.on("end", () => {
+      try {
+        const start = raw.indexOf("[");
+        if (start < 0) process.exit(1);
+        const list = JSON.parse(raw.slice(start));
+        const wanted = process.argv[1];
+        const found = list.some((p) => {
+          const env = p && p.pm2_env;
+          return env && (env.pm_out_log_path === wanted || env.pm_err_log_path === wanted);
+        });
+        process.exit(found ? 0 : 1);
+      } catch {
+        process.exit(1);
+      }
+    });
+  ' "$file"
+}
+
 action="${1:-}"
 case "$action" in
   jlist)
@@ -106,6 +155,46 @@ case "$action" in
         errFile: env.pm_err_log_path || "",
       }));
     ' "$PM2_BIN" "$name" "$requested"
+    ;;
+  log-file)
+    [[ $# -eq 3 ]] || die "usage: cfdns-pm2 log-file <path> <lines>"
+    file="$2"
+    requested="$3"
+    [[ "$file" == /* ]] || die "invalid log path"
+    [[ "$requested" =~ ^[0-9]+$ ]] || die "invalid line count"
+    lines=$(( requested < 25 ? 25 : requested > 500 ? 500 : requested ))
+    require_pm2_log "$file" || die "not a PM2 log file: $file"
+    [[ -f "$file" ]] || die "PM2 log file does not exist: $file"
+    exec tail -n "$lines" -- "$file"
+    ;;
+  build)
+    [[ $# -eq 2 ]] || die "usage: cfdns-pm2 build <name>"
+    name="$2"
+    valid_name "$name" || die "invalid process name"
+    require_process "$name"
+    cwd="$(process_cwd "$name")" || die "could not determine the working directory for $name"
+    [[ "$cwd" == /* && -d "$cwd" ]] || die "invalid working directory for $name: $cwd"
+    [[ -f "$cwd/package.json" ]] || die "no package.json found in $cwd"
+    if [[ -f "$cwd/pnpm-lock.yaml" ]]; then
+      pm="pnpm"
+    elif [[ -f "$cwd/yarn.lock" ]]; then
+      pm="yarn"
+    else
+      pm="npm"
+    fi
+    "$NODE_BIN" -e '
+      const fs = require("node:fs");
+      try {
+        const pkg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+        if (!pkg.scripts || typeof pkg.scripts.build !== "string" || !pkg.scripts.build.trim()) process.exit(1);
+      } catch {
+        process.exit(1);
+      }
+    ' "$cwd/package.json" || die "no build script found in $cwd/package.json"
+    command -v "$pm" >/dev/null 2>&1 || die "package manager not found: $pm"
+    printf 'Building %s in %s with %s...\n' "$name" "$cwd" "$pm" >&2
+    cd -- "$cwd"
+    exec "$pm" run build
     ;;
   *)
     die "unsupported PM2 action: $action"

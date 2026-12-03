@@ -10,7 +10,9 @@ import {
   listPm2Processes,
   pm2Command,
   pm2Context,
+  pm2Invocation,
   pm2ProcessCwd,
+  readPm2LogFile,
   readPm2Logs,
   runPm2Action,
   type Pm2RawProcess,
@@ -168,6 +170,31 @@ router.get("/system/pm2/by-cwd", async (req, res) => {
   });
 });
 
+router.get("/system/pm2/log-file", async (req, res) => {
+  const file = String(req.query.path ?? "");
+  const requestedLines = Number.parseInt(String(req.query.lines ?? "200"), 10);
+  const lines = Number.isFinite(requestedLines) ? Math.max(25, Math.min(requestedLines, 500)) : 200;
+  if (!file) return res.status(400).json({ error: "path required" });
+
+  const { processes, error } = await listPm2Processes();
+  if (error) return res.status(503).json({ error });
+
+  const knownLogs = new Set<string>();
+  for (const proc of processes) {
+    const env = (proc.pm2_env ?? {}) as Record<string, unknown>;
+    for (const key of ["pm_out_log_path", "pm_err_log_path"]) {
+      const value = env[key];
+      if (typeof value === "string" && value) knownLogs.add(value);
+    }
+  }
+  if (!knownLogs.has(file)) return res.status(400).json({ error: "Path is not a PM2 log file" });
+
+  const result = await readPm2LogFile(file, lines);
+  if (result.error) return res.status(500).json({ error: result.error });
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ path: file, lines: result.lines });
+});
+
 router.get("/system/pm2/:name", async (req, res) => {
   const { processes, error } = await listPm2Processes();
   if (error) return res.status(503).json({ error });
@@ -274,52 +301,63 @@ router.post("/system/pm2/:name/rebuild-restart", (req, res) => {
       res.end();
       return;
     }
-    const cwd = pm2ProcessCwd(proc);
-    if (!cwd) {
-      send("error", { message: "Cannot determine process working directory" });
-      res.end();
-      return;
-    }
-    const pkgPath = path.join(cwd, "package.json");
-    if (!fs.existsSync(pkgPath)) {
-      send("error", { message: `No package.json found in ${cwd}` });
-      res.end();
-      return;
-    }
-    let pkg: { scripts?: Record<string, string> };
-    try { pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")); } catch {
-      send("error", { message: "Failed to read package.json" });
-      res.end();
-      return;
-    }
-    const buildScript = pkg.scripts?.build;
-    if (!buildScript) {
-      send("error", { message: "No \"build\" script found in package.json" });
-      res.end();
-      return;
-    }
-    // Detect package manager
-    const pm = fs.existsSync(path.join(cwd, "pnpm-lock.yaml")) ? "pnpm"
-      : fs.existsSync(path.join(cwd, "yarn.lock")) ? "yarn"
-      : "npm";
-    send("info", { message: `Running ${pm} run build in ${cwd}…` });
 
-    const child = spawn("bash", ["-c", `cd "${cwd}" && ${pm} run build 2>&1`], {
-      detached: false,
-      env: { ...process.env, FORCE_COLOR: "0" },
-    });
+    const streamBuild = (command: string, args: string[], label: string, cwd?: string): Promise<number | null> => {
+      send("info", { message: label });
+      const child = spawn(command, args, {
+        cwd,
+        detached: false,
+        env: { ...process.env, FORCE_COLOR: "0" },
+      });
+      child.stdout?.on("data", (chunk: Buffer) => {
+        send("output", { text: chunk.toString() });
+      });
+      child.stderr?.on("data", (chunk: Buffer) => {
+        send("output", { text: chunk.toString() });
+      });
+      req.on("close", () => { try { child.kill(); } catch { /* ignore */ } });
+      return new Promise<number | null>((resolve) => child.on("close", resolve));
+    };
 
-    child.stdout.on("data", (chunk: Buffer) => {
-      send("output", { text: chunk.toString() });
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      send("output", { text: chunk.toString() });
-    });
-    req.on("close", () => { try { child.kill(); } catch { /* ignore */ } });
+    let code: number | null;
+    if (pm2Context() === "root-bridge") {
+      // Root-owned apps often live in directories the service user cannot read or write.
+      // Run the build through the scoped bridge so it uses root's PM2 metadata and permissions.
+      const invocation = pm2Invocation(["build", name]);
+      code = await streamBuild(invocation.command, invocation.args, `Running build as root for ${name}…`);
+    } else {
+      const cwd = pm2ProcessCwd(proc);
+      if (!cwd) {
+        send("error", { message: "Cannot determine process working directory" });
+        res.end();
+        return;
+      }
+      const pkgPath = path.join(cwd, "package.json");
+      if (!fs.existsSync(pkgPath)) {
+        send("error", { message: `No package.json found in ${cwd}` });
+        res.end();
+        return;
+      }
+      let pkg: { scripts?: Record<string, string> };
+      try { pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")); } catch {
+        send("error", { message: "Failed to read package.json" });
+        res.end();
+        return;
+      }
+      const buildScript = pkg.scripts?.build;
+      if (!buildScript) {
+        send("error", { message: "No \"build\" script found in package.json" });
+        res.end();
+        return;
+      }
+      const pm = fs.existsSync(path.join(cwd, "pnpm-lock.yaml")) ? "pnpm"
+        : fs.existsSync(path.join(cwd, "yarn.lock")) ? "yarn"
+        : "npm";
+      code = await streamBuild(pm, ["run", "build"], `Running ${pm} run build in ${cwd}…`, cwd);
+    }
 
-    const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
     if (code !== 0) {
-      send("error", { message: `Build exited with code ${code}` });
+      send("error", { message: `Build exited with code ${code ?? "unknown"}` });
       res.end();
       return;
     }

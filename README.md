@@ -180,7 +180,14 @@ The panel service runs as the unprivileged `cfdns` account, so a plain `pm2 jlis
 sudo bash scripts/enable-pm2-root-access.sh
 ```
 
-The script installs `/usr/local/sbin/cfdns-pm2`, a root-owned bridge that accepts only `jlist`, `logs`, `start`, `stop`, `restart`, `flush`, and `delete` on processes that already exist in root's PM2 daemon. It adds a `NOPASSWD` sudoers rule for that bridge only and sets `CFDNS_PM2_COMMAND` in `/etc/cfdns-manager.env`. On a systemd install it also allows the service to access `/root/.pm2` and disables `NoNewPrivileges`/`ProtectHome` so `sudo` can run. `delete` only removes the process from PM2 management; it does not remove the app's files or logs. If root's PM2 daemon uses a different home, pass it as the first argument:
+The script installs `/usr/local/sbin/cfdns-pm2`, a root-owned bridge that accepts only `jlist`, `logs`, `log-file`, `build`, `start`, `stop`, `restart`, `flush`, and `delete` on processes that already exist in root's PM2 daemon. It adds a `NOPASSWD` sudoers rule for that bridge only and sets `CFDNS_PM2_COMMAND` in `/etc/cfdns-manager.env`. On a systemd install it also allows the service to access `/root/.pm2` and disables `NoNewPrivileges`/`ProtectHome` so `sudo` can run. `delete` only removes the process from PM2 management; it does not remove the app's files or logs. File Manager can also read root-owned PM2 log files through the same bridge. **Rebuild & Restart** still builds as `cfdns`; builds can fail when an app directory is accessible only to root. The bridge adds Node's directory to `PATH` so its PM2 command works under `sudo` even when Node is installed in an nvm or other non-system location. After deploying an update on the VPS, rerun the setup and verify access:
+
+```bash
+sudo bash /opt/cfdns-manager/scripts/enable-pm2-root-access.sh
+sudo -u cfdns sudo -n /usr/local/sbin/cfdns-pm2 jlist
+```
+
+If root's PM2 daemon uses a different home, pass it as the first argument:
 
 ```bash
 sudo bash scripts/enable-pm2-root-access.sh /path/to/.pm2

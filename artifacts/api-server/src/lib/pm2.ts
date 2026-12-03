@@ -29,6 +29,11 @@ export function pm2Command(): string {
   return process.env.CFDNS_PM2_COMMAND?.trim() || "pm2";
 }
 
+export function pm2Invocation(args: string[]): { command: string; args: string[] } {
+  const [command, ...rest] = pm2Command().split(/\s+/).filter(Boolean);
+  return { command: command ?? "pm2", args: [...rest, ...args] };
+}
+
 export function pm2Context(): "root-bridge" | "service-user" | "custom" {
   const command = pm2Command();
   if (command.includes("cfdns-pm2")) return "root-bridge";
@@ -155,5 +160,26 @@ export async function readPm2Logs(name: string, lines: number): Promise<{ logs: 
     };
   } catch {
     return { logs: null, error: "PM2 returned unreadable log data" };
+  }
+}
+
+export async function readPm2LogFile(file: string, lines: number): Promise<{ lines: string[]; error: string | null }> {
+  if (pm2Context() === "root-bridge") {
+    const result = await runPm2(["log-file", file, String(lines)], 8000);
+    if (!result.ok) return { lines: [], error: result.error ?? "Failed to read PM2 log file" };
+    return { lines: result.stdout.split("\n").filter(Boolean), error: null };
+  }
+
+  if (!file || !fs.existsSync(file)) return { lines: [], error: "PM2 log file does not exist" };
+  try {
+    const output = execFileSync("tail", ["-n", String(lines), "--", file], {
+      timeout: 3000,
+      encoding: "utf8",
+      maxBuffer: 12 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return { lines: output.split("\n").filter(Boolean), error: null };
+  } catch {
+    return { lines: [], error: "Could not read PM2 log file" };
   }
 }

@@ -155,6 +155,7 @@ export default function FileManager({ initialPanel = null }: FileManagerProps) {
   const [logSubFiles, setLogSubFiles] = useState<string[]>([]);
   const logRef = useRef<HTMLDivElement>(null);
   const logIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pm2LogFilesRef = useRef<Set<string>>(new Set());
 
   // Dialogs (mkdir / newfile / rename / move)
   const [dialogMode, setDialogMode] = useState<DialogMode | null>(null);
@@ -315,25 +316,46 @@ export default function FileManager({ initialPanel = null }: FileManagerProps) {
 
   // ── Log tail mutation (separate from terminal execMut) ────────────────────
 
+  const applyLogLines = useCallback((lines: string[]) => {
+    setLogLines(lines);
+    setLogLoading(false);
+    setTimeout(() => {
+      if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+    }, 50);
+  }, []);
+
   const execLogMut = useExecCommand({
     mutation: {
       onSuccess: (result) => {
         const lines = stripAnsi(result.stdout)
           .split("\n")
           .filter((l) => l.trim() !== "");
-        setLogLines(lines);
-        setLogLoading(false);
-        setTimeout(() => {
-          if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-        }, 50);
+        applyLogLines(lines);
       },
       onError: () => setLogLoading(false),
     },
   });
 
   const fetchLogTail = useCallback((file: string) => {
+    if (pm2LogFilesRef.current.has(file)) {
+      // Root-owned PM2 logs live under /root and are read through the scoped bridge.
+      fetch(`/api/system/pm2/log-file?path=${encodeURIComponent(file)}&lines=200`, { credentials: "include" })
+        .then(async (response) => {
+          if (!response.ok) {
+            const body = await response.json().catch(() => ({}));
+            throw new Error(body?.error || `Could not read PM2 log (${response.status})`);
+          }
+          return response.json() as Promise<{ lines?: string[] }>;
+        })
+        .then((body) => applyLogLines(Array.isArray(body.lines) ? body.lines : []))
+        .catch((error) => {
+          setLogLines([`⚠ ${error instanceof Error ? error.message : "Could not read PM2 log file."}`]);
+          setLogLoading(false);
+        });
+      return;
+    }
     execLogMut.mutate({ data: { command: `tail -n 200 "${file}"` } });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [applyLogLines]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Start / stop tailing interval
   useEffect(() => {
@@ -377,6 +399,7 @@ export default function FileManager({ initialPanel = null }: FileManagerProps) {
         : Promise.resolve([]);
 
     Promise.all([fetchSubLogs(), fetchPm2Logs()]).then(([sub, pm2]) => {
+      pm2LogFilesRef.current = new Set(pm2);
       // Merge: local files first, then PM2 log files (deduped)
       const all = [...direct, ...sub];
       for (const p of pm2) {
@@ -1039,7 +1062,7 @@ export default function FileManager({ initialPanel = null }: FileManagerProps) {
                   <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground/40">
                     <ScrollText className="w-14 h-14 opacity-20" />
                     <p className="text-sm">No .log files found in this directory</p>
-                    <p className="text-xs opacity-60">Try navigating to a directory that contains .log files or a logs/ folder</p>
+                    <p className="text-xs opacity-60">Navigate to the app's working directory — PM2 log files are included automatically</p>
                   </div>
                 ) : logLines.length === 0 ? (
                   <div className="text-muted-foreground/30 italic">Log file is empty</div>
